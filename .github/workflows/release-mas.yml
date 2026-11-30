@@ -100,6 +100,37 @@ jobs:
             productbuild --component "$APP_PATH" /Applications --sign "$INSTALLER_IDENTITY" --keychain "$CSC_KEYCHAIN" "dist/mas/VitelGlobal-Desktop-1.0.15-universal-mas.pkg"
           fi
 
+      - name: Verify signed MAS app and helper entitlements
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find dist/mas -maxdepth 3 -name "*.app" | head -n 1)
+          VERIFY_DIR="$RUNNER_TEMP/mas_verify"
+          rm -rf "$VERIFY_DIR"
+          if [ -z "$APP_PATH" ]; then
+            PKG_FILE=$(find dist/mas -maxdepth 1 -name "*.pkg" | head -n 1)
+            pkgutil --expand-full "$PKG_FILE" "$VERIFY_DIR"
+            APP_PATH=$(find "$VERIFY_DIR" -name "*.app" | head -n 1)
+          fi
+          echo "=== Main App Entitlements ($APP_PATH) ==="
+          MAIN_ENT=$(codesign -d --entitlements :- "$APP_PATH" 2>/dev/null)
+          echo "$MAIN_ENT"
+          if echo "$MAIN_ENT" | grep -q "com.apple.security.network.server"; then
+            echo "ERROR: com.apple.security.network.server is still present on main app!"
+            exit 1
+          fi
+          echo "$MAIN_ENT" | grep -q "com.apple.security.network.client"
+          echo "$MAIN_ENT" | grep -q "com.apple.security.app-sandbox"
+
+          while IFS= read -r HELPER; do
+            echo "=== Helper Entitlements ($HELPER) ==="
+            H_ENT=$(codesign -d --entitlements :- "$HELPER" 2>/dev/null)
+            echo "$H_ENT"
+            if echo "$H_ENT" | grep -q "com.apple.security.network.server"; then
+              echo "ERROR: com.apple.security.network.server is present on helper $HELPER!"
+              exit 1
+            fi
+          done < <(find "$APP_PATH/Contents/Frameworks" -maxdepth 2 -name "*.app" 2>/dev/null || true)
+
       - name: List MAS output artifacts
         run: |
           ls -la dist/mas/

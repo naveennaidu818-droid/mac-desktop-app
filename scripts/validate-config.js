@@ -26,6 +26,7 @@ const webPreferencesSource = fs.readFileSync(path.join(root, "src/main/index.js"
 const preloadSource = fs.readFileSync(path.join(root, "src/preload/index.js"), "utf8");
 const assetGeneratorSource = fs.readFileSync(path.join(root, "scripts/generate-assets.js"), "utf8");
 const macEntitlements = fs.readFileSync(path.join(root, "build", "entitlements.mac.plist"), "utf8");
+const masEntitlements = fs.readFileSync(path.join(root, "build", "entitlements.mas.plist"), "utf8");
 const macTargets = pkg.build?.mac?.target || [];
 const universalMacTargets = new Set(
   macTargets
@@ -76,6 +77,9 @@ const assertions = [
   [macEntitlements.includes("com.apple.security.device.audio-input"), "macOS microphone entitlement configured"],
   [macEntitlements.includes("com.apple.security.device.camera"), "macOS camera entitlement configured"],
   [!macEntitlements.includes("com.apple.security.cs.allow-unsigned-executable-memory"), "unused unsigned-memory entitlement removed"],
+  [masEntitlements.includes("com.apple.security.app-sandbox"), "MAS app sandbox entitlement configured"],
+  [masEntitlements.includes("com.apple.security.network.client"), "MAS outbound network client entitlement configured"],
+  [!masEntitlements.includes("com.apple.security.network.server"), "MAS unused network.server entitlement removed"],
   [fs.existsSync(path.join(root, "build", "dmg-background.png")) || fs.existsSync(path.join(root, "scripts", "generate-assets.js")), "macOS DMG background asset is generated"]
 ];
 

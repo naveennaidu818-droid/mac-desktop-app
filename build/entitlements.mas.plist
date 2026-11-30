@@ -6,10 +6,8 @@
     <key>com.apple.security.app-sandbox</key>
     <true/>
 
-    <!-- Network Access (WebRTC SIP, API, WebSockets) -->
+    <!-- Network Access (Outbound WebRTC ICE/STUN/TURN, SIP WSS, API, WebSockets) -->
     <key>com.apple.security.network.client</key>
-    <true/>
-    <key>com.apple.security.network.server</key>
     <true/>
 
     <!-- Microphone & Audio Access for VoIP Calling -->
