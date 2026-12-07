@@ -263,6 +263,9 @@ pub fn hide_incoming_call_popup<R: Runtime>(
     if let Some(win) = app.get_webview_window("incoming-call") {
         let _ = win.close();
     }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let _ = main_win.request_user_attention(None);
+    }
     Ok(())
 }
 
@@ -283,12 +286,41 @@ pub fn respond_incoming_call<R: Runtime>(
         crate::services::tray::show_main_window(&app);
     }
     if let Some(main_win) = app.get_webview_window("main") {
-        let action_json = serde_json::to_string(&action).unwrap_or_else(|_| "\"answer\"".into());
-        let data_val: serde_json::Value =
+        let _ = main_win.request_user_attention(None);
+        let mut data_val: serde_json::Value =
             serde_json::from_str(&data_json).unwrap_or(serde_json::Value::Object(Default::default()));
+        let is_video = data_val
+            .get("isVideo")
+            .and_then(|v| v.as_bool().or_else(|| v.as_str().map(|s| s == "true")))
+            .unwrap_or(false);
+        let normalized_action = if action == "answer" {
+            if is_video { "accept-video" } else { "accept" }
+        } else if action == "decline" {
+            "reject"
+        } else {
+            action.as_str()
+        };
+        if let Some(obj) = data_val.as_object_mut() {
+            obj.insert(
+                "notificationAction".to_string(),
+                serde_json::Value::String(normalized_action.to_string()),
+            );
+            obj.insert(
+                "answerImmediately".to_string(),
+                serde_json::Value::Bool(action == "answer"),
+            );
+            obj.insert(
+                "answerWithVideo".to_string(),
+                serde_json::Value::Bool(normalized_action == "accept-video"),
+            );
+            obj.insert(
+                "rejectImmediately".to_string(),
+                serde_json::Value::Bool(action == "decline"),
+            );
+        }
         let payload = serde_json::json!({
-            "action": serde_json::from_str::<String>(&action_json).unwrap_or(action),
-            "notificationAction": serde_json::Value::Null,
+            "action": action,
+            "notificationAction": normalized_action,
             "data": data_val
         });
         let js = format!("window.__vgDispatchNotificationAction && window.__vgDispatchNotificationAction({payload});");

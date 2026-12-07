@@ -173,6 +173,29 @@ pub fn run() {
                   return tauriInvoke("send_native_notification", { title: t, body: b, payloadJson: pJson });
                 };
 
+                var isIncomingCallType = function(type, title) {
+                  var t = String(type || "").trim().toLowerCase();
+                  if (t === "incoming-call" || t === "call" || t === "ringing") return true;
+                  var tl = String(title || "").toLowerCase();
+                  return tl.indexOf("incoming") !== -1 && tl.indexOf("call") !== -1;
+                };
+                var isCallEndedType = function(type) {
+                  var t = String(type || "").trim().toLowerCase();
+                  return t === "missed-call" || t === "call-ended" || t === "ended";
+                };
+                var showIncomingPopup = function(title, body, dataObj) {
+                  tauriInvoke("flash_window", { flash: true });
+                  tauriInvoke("show_incoming_call_popup", {
+                    title: String(title || "Incoming Audio Call"),
+                    body: String(body || ""),
+                    dataJson: JSON.stringify(dataObj || {})
+                  });
+                };
+                var hideIncomingPopup = function() {
+                  tauriInvoke("hide_incoming_call_popup");
+                  tauriInvoke("flash_window", { flash: false });
+                };
+
                 // 1. Provide complete window.vitelDesktop bridge expected by the hosted VitelGlobal app
                 if (!window.vitelDesktop) {
                   var notifyClickCbs = [];
@@ -196,14 +219,13 @@ pub fn run() {
                         screen: o.screen || null,
                         data: o.data || {}
                       };
-                      sendNotify(title, body, payload);
-                      if (o.type === "incoming-call" || o.type === "call") {
-                        tauriInvoke("flash_window", { flash: true });
-                        tauriInvoke("show_incoming_call_popup", {
-                          title: title,
-                          body: body,
-                          dataJson: JSON.stringify(o.data || {})
-                        });
+                      if (isIncomingCallType(o.type, title)) {
+                        showIncomingPopup(title, body, o.data || {});
+                      } else {
+                        if (isCallEndedType(o.type)) {
+                          hideIncomingPopup();
+                        }
+                        sendNotify(title, body, payload);
                       }
                       return Promise.resolve(true);
                     },
@@ -221,14 +243,14 @@ pub fn run() {
                     },
                     setCallActive: function(active) {
                       if (!active) {
-                        tauriInvoke("hide_incoming_call_popup");
-                        tauriInvoke("flash_window", { flash: false });
+                        hideIncomingPopup();
                       }
                       return Promise.resolve();
                     },
                     clearNotifications: function(type) {
-                      if (!type || type === "incoming-call" || type === "call") {
-                        tauriInvoke("hide_incoming_call_popup");
+                      var t = String(type || "").trim().toLowerCase();
+                      if (!t || t === "incoming-call" || t === "call" || t === "ringing") {
+                        hideIncomingPopup();
                       }
                       return Promise.resolve();
                     },
@@ -274,6 +296,11 @@ pub fn run() {
                     this.onclose = null;
                     this.onerror = null;
                     this.onshow = null;
+                    this._isIncomingCall = isIncomingCallType(opts.type || opts.tag, this.title);
+                    if (this._isIncomingCall) {
+                      showIncomingPopup(this.title, this.body, opts.data || {});
+                      return;
+                    }
                     sendNotify(this.title, this.body);
                     if (NativeNotification && NativeNotification.permission === "granted") {
                       try {
@@ -291,6 +318,9 @@ pub fn run() {
                     }
                   };
                   VgNotification.prototype.close = function() {
+                    if (this._isIncomingCall) {
+                      hideIncomingPopup();
+                    }
                     if (this._native && typeof this._native.close === "function") {
                       try { this._native.close(); } catch (_) {}
                     }
