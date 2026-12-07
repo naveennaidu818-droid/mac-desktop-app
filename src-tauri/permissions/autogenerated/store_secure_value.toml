@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-store-secure-value"
+description = "Enables the store_secure_value command without any pre-configured scope."
+commands.allow = ["store_secure_value"]
+
+[[permission]]
+identifier = "deny-store-secure-value"
+description = "Denies the store_secure_value command without any pre-configured scope."
+commands.deny = ["store_secure_value"]

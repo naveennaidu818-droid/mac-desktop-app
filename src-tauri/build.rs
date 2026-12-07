@@ -1,0 +1,27 @@
+fn main() {
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(
+            tauri_build::AppManifest::new().commands(&[
+                "get_app_version",
+                "send_native_notification",
+                "open_external_url",
+                "set_autostart",
+                "is_autostart_enabled",
+                "retry_connection",
+                "open_log_directory",
+                "set_unread_badge",
+                "focus_window",
+                "flash_window",
+                "bridge_ping",
+                "show_incoming_call_popup",
+                "hide_incoming_call_popup",
+                "respond_incoming_call",
+                "check_for_updates",
+                "store_secure_value",
+                "read_secure_value",
+                "remove_secure_value",
+            ]),
+        ),
+    )
+    .expect("failed to run tauri_build");
+}

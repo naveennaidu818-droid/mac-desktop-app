@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-remove-secure-value"
+description = "Enables the remove_secure_value command without any pre-configured scope."
+commands.allow = ["remove_secure_value"]
+
+[[permission]]
+identifier = "deny-remove-secure-value"
+description = "Denies the remove_secure_value command without any pre-configured scope."
+commands.deny = ["remove_secure_value"]

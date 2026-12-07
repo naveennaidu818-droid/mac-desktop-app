@@ -1,0 +1,28 @@
+# Build outputs & dependencies
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Secrets, signing keys, and environment files
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.cer
+*.mobileprovision
+*.provisionprofile
+tauri-signing.key
+src-tauri/tauri.signing.conf.json
+
+# OS & IDE files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Logs
+*.log

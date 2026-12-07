@@ -1,0 +1,11 @@
+{
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "macOS": {
+      "entitlements": "macos/Entitlements.appstore.plist"
+    }
+  },
+  "plugins": {
+    "updater": null
+  }
+}

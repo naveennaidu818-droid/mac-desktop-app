@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>VitelGlobal Desktop</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.business</string>
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>VitelGlobal needs access to your microphone for SIP audio calls and online meetings.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>VitelGlobal needs access to your camera for video calls and online meetings.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>VitelGlobal needs screen recording permission so you can share your screen during calls and meetings.</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <false/>
+  </dict>
+</dict>
+</plist>

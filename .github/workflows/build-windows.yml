@@ -1,0 +1,78 @@
+name: Build Windows Desktop (NSIS, MSI & Portable)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - tauri-desktop
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows x64 (Tauri 2)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri Windows installers (NSIS + MSI)
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
+
+      - name: Collect Windows artifacts into dist/windows
+        shell: pwsh
+        run: |
+          $outDir = "dist/windows"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $relDir = "src-tauri/target/x86_64-pc-windows-msvc/release"
+          Copy-Item "$relDir/vitelglobal-desktop.exe" "$outDir/VitelGlobal-portable-x64.exe" -Force
+          if (Test-Path "$relDir/WebView2Loader.dll") {
+            Copy-Item "$relDir/WebView2Loader.dll" "$outDir/WebView2Loader.dll" -Force
+          }
+          Get-ChildItem "$relDir/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName $outDir -Force
+          }
+          Get-ChildItem "$relDir/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_.FullName $outDir -Force
+          }
+          Get-ChildItem $outDir | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitelglobal-desktop-windows-x64
+          if-no-files-found: error
+          path: dist/windows/*
+
+      - name: Publish Windows installers to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/windows/*
+          generate_release_notes: true

@@ -1,0 +1,307 @@
+use serde::Serialize;
+use tauri::{AppHandle, Manager, Runtime, UserAttentionType, Webview, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_autostart::ManagerExt as AutostartExt;
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::{
+    commands::ensure_trusted_origin,
+    security::{
+        policy::HOSTED_APP_URL,
+        validation::{validate_external_url, validate_notification},
+    },
+    services::{badge, connectivity::is_hosted_app_reachable, updater},
+};
+
+#[derive(Debug, Serialize)]
+pub struct AppVersionInfo {
+    pub name: String,
+    pub version: String,
+    pub platform: &'static str,
+    pub arch: &'static str,
+    pub channel: &'static str,
+}
+
+#[tauri::command]
+pub fn get_app_version<R: Runtime>(app: AppHandle<R>) -> AppVersionInfo {
+    let channel = if cfg!(feature = "direct-distribution") {
+        "direct"
+    } else {
+        "appstore"
+    };
+
+    AppVersionInfo {
+        name: app.package_info().name.clone(),
+        version: app.package_info().version.to_string(),
+        platform: std::env::consts::OS,
+        arch: std::env::consts::ARCH,
+        channel,
+    }
+}
+
+#[tauri::command]
+pub fn send_native_notification<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    title: String,
+    body: String,
+    payload_json: Option<String>,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    let (clean_title, clean_body) = validate_notification(&title, &body)?;
+    log::info!("Sending native notification: {clean_title}");
+    let mut builder = app.notification().builder().title(clean_title).body(clean_body);
+    if let Some(raw) = payload_json {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            builder = builder.extra("payload", val);
+        }
+    }
+    builder.show().map_err(|e| {
+        log::error!("Failed to display notification: {e}");
+        format!("Failed to display notification: {e}")
+    })
+}
+
+#[tauri::command]
+pub fn open_external_url<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    url: String,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    let parsed = validate_external_url(&url)?;
+    app.opener()
+        .open_url(parsed.as_str(), None::<&str>)
+        .map_err(|e| format!("Failed to open external URL: {e}"))
+}
+
+#[tauri::command]
+pub fn set_autostart<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    enabled: bool,
+) -> Result<bool, String> {
+    ensure_trusted_origin(&webview)?;
+    let manager = app.autolaunch();
+    if enabled {
+        manager
+            .enable()
+            .map_err(|e| format!("Failed to enable autostart: {e}"))?;
+    } else {
+        manager
+            .disable()
+            .map_err(|e| format!("Failed to disable autostart: {e}"))?;
+    }
+    manager
+        .is_enabled()
+        .map_err(|e| format!("Failed to query autostart state: {e}"))
+}
+
+#[tauri::command]
+pub fn is_autostart_enabled<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+) -> Result<bool, String> {
+    ensure_trusted_origin(&webview)?;
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|e| format!("Failed to query autostart state: {e}"))
+}
+
+#[tauri::command]
+pub async fn retry_connection<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+) -> Result<bool, String> {
+    ensure_trusted_origin(&webview)?;
+    if !is_hosted_app_reachable().await {
+        return Ok(false);
+    }
+
+    let target: url::Url = HOSTED_APP_URL
+        .parse()
+        .map_err(|e| format!("Invalid hosted URL: {e}"))?;
+
+    if let Some(window) = app.get_webview_window("main") {
+        window
+            .navigate(target)
+            .map_err(|e| format!("Failed to navigate to hosted app: {e}"))?;
+    }
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn open_log_directory<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    let log_dir = app
+        .path()
+        .app_log_dir()
+        .map_err(|e| format!("Failed to resolve log directory: {e}"))?;
+    app.opener()
+        .open_path(log_dir.to_string_lossy().to_string(), None::<&str>)
+        .map_err(|e| format!("Failed to open log directory: {e}"))
+}
+
+#[tauri::command]
+pub fn set_unread_badge<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    count: u32,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    badge::update_unread_badge(&app, count).map_err(|e| {
+        log::error!("Failed to update unread badge: {e}");
+        e
+    })
+}
+
+#[tauri::command]
+pub fn focus_window<R: Runtime>(webview: Webview<R>, app: AppHandle<R>) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    crate::services::tray::show_main_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn flash_window<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    flash: bool,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    if let Some(window) = app.get_webview_window("main") {
+        let attention = if flash {
+            Some(UserAttentionType::Critical)
+        } else {
+            None
+        };
+        window
+            .request_user_attention(attention)
+            .map_err(|e| format!("Failed to set window attention: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn bridge_ping<R: Runtime>(webview: Webview<R>, msg: String) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    log::info!("[VitelGlobalBridge] {msg}");
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn show_incoming_call_popup<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    title: String,
+    body: String,
+    data_json: String,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    let (clean_title, clean_body) = validate_notification(&title, &body)?;
+    log::info!("Showing incoming call popup: {clean_title}");
+
+    if let Some(existing) = app.get_webview_window("incoming-call") {
+        let _ = existing.close();
+    }
+
+    let data_val: serde_json::Value =
+        serde_json::from_str(&data_json).unwrap_or(serde_json::Value::Object(Default::default()));
+    let init_payload = serde_json::json!({
+        "title": clean_title,
+        "body": clean_body,
+        "data": data_val
+    });
+    let init_script = format!("window.__VG_INCOMING_CALL__ = {init_payload};");
+
+    let mut builder = WebviewWindowBuilder::new(
+        &app,
+        "incoming-call",
+        WebviewUrl::App("incoming-call.html".into()),
+    )
+    .title("VitelGlobal Incoming Call")
+    .inner_size(380.0, 195.0)
+    .resizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(true)
+    .initialization_script(&init_script)
+    .on_page_load(|_win, payload| {
+        log::info!(
+            "Incoming-call popup load {:?}: {}",
+            payload.event(),
+            payload.url()
+        );
+    });
+
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let size = monitor.size();
+        let scale = monitor.scale_factor();
+        let logical_w = size.width as f64 / scale;
+        let logical_h = size.height as f64 / scale;
+        let x = (logical_w - 400.0).max(20.0);
+        let y = (logical_h - 255.0).max(20.0);
+        builder = builder.position(x, y);
+    }
+
+    builder
+        .build()
+        .map_err(|e| format!("Failed to create incoming call popup: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_incoming_call_popup<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    if let Some(win) = app.get_webview_window("incoming-call") {
+        let _ = win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn respond_incoming_call<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    action: String,
+    data_json: String,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    log::info!("Incoming call popup action: {action}");
+
+    if let Some(win) = app.get_webview_window("incoming-call") {
+        let _ = win.close();
+    }
+    if action == "answer" {
+        crate::services::tray::show_main_window(&app);
+    }
+    if let Some(main_win) = app.get_webview_window("main") {
+        let action_json = serde_json::to_string(&action).unwrap_or_else(|_| "\"answer\"".into());
+        let data_val: serde_json::Value =
+            serde_json::from_str(&data_json).unwrap_or(serde_json::Value::Object(Default::default()));
+        let payload = serde_json::json!({
+            "action": serde_json::from_str::<String>(&action_json).unwrap_or(action),
+            "notificationAction": serde_json::Value::Null,
+            "data": data_val
+        });
+        let js = format!("window.__vgDispatchNotificationAction && window.__vgDispatchNotificationAction({payload});");
+        let _ = main_win.eval(&js);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn check_for_updates<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+) -> Result<updater::UpdateStatus, String> {
+    ensure_trusted_origin(&webview)?;
+    updater::check_for_update(&app).await
+}

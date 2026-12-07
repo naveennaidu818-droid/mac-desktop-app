@@ -1,0 +1,34 @@
+use tauri::{AppHandle, Emitter, Runtime};
+use tauri_plugin_deep_link::DeepLinkExt;
+
+use crate::{security::validation::validate_deep_link, services::tray::show_main_window};
+
+/// Processes incoming `vitelglobal://` URLs and forwards sanitized routes to the WebView.
+pub fn handle_deep_link_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) {
+    for raw in urls {
+        match validate_deep_link(raw) {
+            Ok(route) => {
+                log::info!("Handling validated deep link route: {route}");
+                show_main_window(app);
+                let _ = app.emit("vitelglobal://deep-link", route);
+            }
+            Err(err) => {
+                log::warn!("Rejected invalid deep link: {err}");
+            }
+        }
+    }
+}
+
+/// Registers cold-start and warm-start deep link handlers.
+pub fn setup_deep_links<R: Runtime>(app: &AppHandle<R>) {
+    if let Ok(Some(initial_urls)) = app.deep_link().get_current() {
+        let strings: Vec<String> = initial_urls.into_iter().map(|u| u.to_string()).collect();
+        handle_deep_link_urls(app, &strings);
+    }
+
+    let handle = app.clone();
+    app.deep_link().on_open_url(move |event| {
+        let strings: Vec<String> = event.urls().into_iter().map(|u| u.to_string()).collect();
+        handle_deep_link_urls(&handle, &strings);
+    });
+}

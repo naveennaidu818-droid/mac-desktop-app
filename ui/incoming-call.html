@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Incoming Call - VitelGlobal</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        user-select: none;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      .card {
+        width: 100%;
+        height: 100%;
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .header {
+        background: #f1f5f9;
+        padding: 8px 14px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        border-bottom: 1px solid #e2e8f0;
+        -webkit-app-region: drag;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #1e293b;
+        letter-spacing: 0.3px;
+      }
+      .brand-dot {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #f97316, #ea580c);
+        display: inline-block;
+      }
+      .close-btn {
+        -webkit-app-region: no-drag;
+        border: none;
+        background: transparent;
+        color: #64748b;
+        font-size: 16px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 2px 6px;
+        border-radius: 6px;
+      }
+      .close-btn:hover {
+        background: #e2e8f0;
+        color: #0f172a;
+      }
+      .body {
+        padding: 14px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex: 1;
+      }
+      .avatar {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        background: #f97316;
+        color: #ffffff;
+        font-size: 20px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+      .info {
+        flex: 1;
+        min-width: 0;
+      }
+      .call-type-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 3px;
+      }
+      .call-type {
+        font-size: 12px;
+        font-weight: 600;
+        color: #334155;
+      }
+      .ringing {
+        font-size: 11px;
+        font-weight: 600;
+        color: #059669;
+        background: #d1fae5;
+        padding: 2px 8px;
+        border-radius: 999px;
+      }
+      .caller {
+        font-size: 15px;
+        font-weight: 700;
+        color: #0f172a;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .sub {
+        font-size: 12px;
+        color: #64748b;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .actions {
+        padding: 0 14px 12px;
+        display: flex;
+        gap: 10px;
+      }
+      .btn {
+        border: 1px solid #cbd5e1;
+        border-radius: 999px;
+        padding: 8px 14px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        background: #ffffff;
+        transition: background 0.15s ease;
+      }
+      .btn-answer {
+        flex: 1;
+        color: #059669;
+        border-color: #a7f3d0;
+      }
+      .btn-answer:hover {
+        background: #ecfdf5;
+      }
+      .btn-decline {
+        color: #dc2626;
+        border-color: #fecaca;
+        min-width: 96px;
+      }
+      .btn-decline:hover {
+        background: #fef2f2;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="header">
+        <div class="brand">
+          <span class="brand-dot"></span>
+          <span>VITEL GLOBAL</span>
+        </div>
+        <button id="closeBtn" class="close-btn" title="Dismiss" type="button">×</button>
+      </div>
+      <div class="body">
+        <div id="avatar" class="avatar">V</div>
+        <div class="info">
+          <div class="call-type-row">
+            <span id="callType" class="call-type">Incoming Audio Call</span>
+            <span class="ringing">● Ringing</span>
+          </div>
+          <div id="caller" class="caller">Incoming Call</div>
+          <div id="sub" class="sub">VitelGlobal</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="answerBtn" class="btn btn-answer" type="button">Answer</button>
+        <button id="declineBtn" class="btn btn-decline" type="button">Decline</button>
+      </div>
+    </div>
+
+    <script>
+      const injected = window.__VG_INCOMING_CALL__ || {};
+      const params = new URLSearchParams(window.location.search);
+      const title = injected.title || params.get("title") || "Incoming Audio Call";
+      const body = injected.body || params.get("body") || "";
+      const dataJson =
+        typeof injected.data === "string"
+          ? injected.data
+          : injected.data
+          ? JSON.stringify(injected.data)
+          : params.get("data") || "{}";
+
+      const lines = body.split("\n").map((s) => s.trim()).filter(Boolean);
+      const callerName = lines[0] || title;
+      const subText = lines.slice(1).join(" · ") || "VitelGlobal Desktop";
+
+      document.getElementById("callType").textContent = title;
+      document.getElementById("caller").textContent = callerName;
+      document.getElementById("sub").textContent = subText;
+      document.getElementById("avatar").textContent = (callerName[0] || "V").toUpperCase();
+
+      function invokeCmd(cmd, args) {
+        const invoker =
+          (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
+          (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
+        if (invoker) return invoker(cmd, args || {});
+        return Promise.resolve();
+      }
+
+      document.getElementById("answerBtn").addEventListener("click", () => {
+        invokeCmd("respond_incoming_call", { action: "answer", dataJson });
+      });
+      document.getElementById("declineBtn").addEventListener("click", () => {
+        invokeCmd("respond_incoming_call", { action: "decline", dataJson });
+      });
+      document.getElementById("closeBtn").addEventListener("click", () => {
+        invokeCmd("hide_incoming_call_popup");
+      });
+    </script>
+  </body>
+</html>

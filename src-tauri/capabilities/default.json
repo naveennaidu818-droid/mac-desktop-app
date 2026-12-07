@@ -1,0 +1,23 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default-local",
+  "description": "Least-privilege capabilities for the local offline/recovery UI only.",
+  "windows": ["main", "incoming-call"],
+  "local": true,
+  "permissions": [
+    "core:default",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "log:default",
+    "allow-get-app-version",
+    "allow-retry-connection",
+    "allow-open-log-directory",
+    "allow-respond-incoming-call",
+    "allow-hide-incoming-call-popup"
+  ]
+}

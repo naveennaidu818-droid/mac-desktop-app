@@ -1,0 +1,54 @@
+[package]
+name = "vitelglobal-desktop"
+version = "1.0.0"
+description = "VitelGlobal Unified Communications Desktop Application"
+authors = ["VitelGlobal"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "vitelglobal_desktop_lib"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = ["direct-distribution"]
+# Direct distribution enables signed auto-updates (Windows EXE/MSI, macOS DMG).
+direct-distribution = ["dep:tauri-plugin-updater"]
+# Mac App Store builds must omit self-updaters and rely on App Store updates.
+appstore = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-deep-link = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-log = "2"
+tauri-plugin-notification = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-store = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-updater = { version = "2", optional = true }
+
+keyring = "3"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time", "net"] }
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
