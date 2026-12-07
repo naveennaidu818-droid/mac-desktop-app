@@ -77,6 +77,7 @@ const assertions = [
   [macEntitlements.includes("com.apple.security.device.audio-input"), "macOS microphone entitlement configured"],
   [macEntitlements.includes("com.apple.security.device.camera"), "macOS camera entitlement configured"],
   [!macEntitlements.includes("com.apple.security.cs.allow-unsigned-executable-memory"), "unused unsigned-memory entitlement removed"],
+  [!macEntitlements.includes("com.apple.security.network.server"), "macOS unused network.server entitlement removed"],
   [masEntitlements.includes("com.apple.security.app-sandbox"), "MAS app sandbox entitlement configured"],
   [masEntitlements.includes("com.apple.security.network.client"), "MAS outbound network client entitlement configured"],
   [!masEntitlements.includes("com.apple.security.network.server"), "MAS unused network.server entitlement removed"],

@@ -95,9 +95,10 @@ jobs:
           if [ "$PKG_COUNT" -eq 0 ]; then
             echo "No PKG found in dist/mas root; packaging via productbuild..."
             APP_PATH=$(find dist/mas -name "*.app" | head -n 1)
+            APP_VERSION=$(node -p "require('./package.json').version")
             INSTALLER_IDENTITY=$(security find-identity -v "$CSC_KEYCHAIN" | grep "3rd Party Mac Developer Installer" | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')
             echo "Signing $APP_PATH with installer identity: $INSTALLER_IDENTITY"
-            productbuild --component "$APP_PATH" /Applications --sign "$INSTALLER_IDENTITY" --keychain "$CSC_KEYCHAIN" "dist/mas/VitelGlobal-Desktop-1.0.15-universal-mas.pkg"
+            productbuild --component "$APP_PATH" /Applications --sign "$INSTALLER_IDENTITY" --keychain "$CSC_KEYCHAIN" "dist/mas/VitelGlobal-Desktop-${APP_VERSION}-universal-mas.pkg"
           fi
 
       - name: Verify signed MAS app and helper entitlements
@@ -123,13 +124,13 @@ jobs:
 
           while IFS= read -r HELPER; do
             echo "=== Helper Entitlements ($HELPER) ==="
-            H_ENT=$(codesign -d --entitlements :- "$HELPER" 2>/dev/null)
+            H_ENT=$(codesign -d --entitlements :- "$HELPER" 2>/dev/null || true)
             echo "$H_ENT"
             if echo "$H_ENT" | grep -q "com.apple.security.network.server"; then
               echo "ERROR: com.apple.security.network.server is present on helper $HELPER!"
               exit 1
             fi
-          done < <(find "$APP_PATH/Contents/Frameworks" -maxdepth 2 -name "*.app" 2>/dev/null || true)
+          done < <(find "$APP_PATH/Contents" \( -name "*.app" -o -perm -111 -type f \) 2>/dev/null || true)
 
       - name: List MAS output artifacts
         run: |
