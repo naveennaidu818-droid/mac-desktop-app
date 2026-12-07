@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleDisplayName</key>
@@ -12,8 +12,12 @@
   <string>VitelGlobal needs access to your microphone for SIP audio calls and online meetings.</string>
   <key>NSCameraUsageDescription</key>
   <string>VitelGlobal needs access to your camera for video calls and online meetings.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>VitelGlobal uses system audio only when you choose to share it during a meeting.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>VitelGlobal needs screen recording permission so you can share your screen during calls and meetings.</string>
+  <key>NSCameraUseContinuityCameraDeviceType</key>
+  <true/>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>
