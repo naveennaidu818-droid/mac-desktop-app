@@ -1,6 +1,7 @@
 pub mod badge;
 pub mod connectivity;
 pub mod deep_link;
+pub mod menu;
 pub mod notifications;
 pub mod shortcuts;
 pub mod storage;

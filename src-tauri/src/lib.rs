@@ -2,8 +2,13 @@ pub mod commands;
 pub mod security;
 pub mod services;
 
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use tauri::{
-    webview::NewWindowResponse, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    webview::NewWindowResponse, window::Color, Manager, RunEvent, WebviewUrl,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_notification::NotificationExt;
@@ -44,7 +49,7 @@ pub fn run() {
         }))
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_denylist(&["incoming-call"])
+                .with_denylist(&["incoming-call", "splash"])
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(
@@ -106,6 +111,7 @@ pub fn run() {
                     }
                 }
             }
+            services::menu::setup_app_menu(&app_handle)?;
             setup_tray(&app_handle)?;
             setup_global_shortcuts(&app_handle);
             setup_deep_links(&app_handle);
@@ -129,6 +135,46 @@ pub fn run() {
                 }
             });
 
+            let splash_window = WebviewWindowBuilder::new(
+                app,
+                "splash",
+                WebviewUrl::App("splash.html".into()),
+            )
+            .title("VitelGlobal Desktop")
+            .inner_size(440.0, 340.0)
+            .resizable(false)
+            .decorations(false)
+            .center()
+            .skip_taskbar(true)
+            .always_on_top(true)
+            .background_color(Color(246, 248, 255, 255))
+            .build()
+            .ok();
+
+            let main_revealed = Arc::new(AtomicBool::new(false));
+            let reveal_main = {
+                let app_for_reveal = app_handle.clone();
+                let flag = Arc::clone(&main_revealed);
+                move || {
+                    if flag.swap(true, Ordering::SeqCst) {
+                        return;
+                    }
+                    let ui_app = app_for_reveal.clone();
+                    let _ = app_for_reveal.run_on_main_thread(move || {
+                        if let Some(win) = ui_app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.unminimize();
+                            let _ = win.set_focus();
+                        }
+                        if let Some(sp) = ui_app.get_webview_window("splash") {
+                            let _ = sp.close();
+                        }
+                    });
+                }
+            };
+            let reveal_on_load = reveal_main.clone();
+            let reveal_on_timeout = reveal_main.clone();
+
             let hosted_url: url::Url = HOSTED_APP_URL
                 .parse()
                 .expect("HOSTED_APP_URL must be a valid URL");
@@ -146,6 +192,8 @@ pub fn run() {
             .min_inner_size(900.0, 620.0)
             .resizable(true)
             .center()
+            .visible(false)
+            .background_color(Color(246, 248, 255, 255))
             .additional_browser_args(
                 "--autoplay-policy=no-user-gesture-required \
                  --disable-background-timer-throttling \
@@ -626,6 +674,9 @@ pub fn run() {
             "#)
             .on_page_load(move |_window, payload| {
                 log::info!("WebView page load {:?}: {}", payload.event(), payload.url());
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    reveal_on_load();
+                }
             })
             .on_navigation(move |url| match classify_navigation(url) {
                 NavigationDecision::AllowInApp => true,
@@ -678,6 +729,13 @@ pub fn run() {
                 });
             });
 
+            // Safety fallback: reveal main window after 5s even if a slow subresource delays Finished.
+            let _ = splash_window;
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                reveal_on_timeout();
+            });
+
             // Close-to-tray behavior: keep SIP/WebRTC/Chat alive in the background.
             let win_clone = main_window.clone();
             main_window.on_window_event(move |event| {
@@ -718,8 +776,20 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running VitelGlobal Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building VitelGlobal Desktop")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                show_main_window(app_handle);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
+        });
 }
 
 #[cfg(target_os = "windows")]

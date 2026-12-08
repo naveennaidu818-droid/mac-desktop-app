@@ -34,7 +34,10 @@
         "silent": true
       },
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "compression": "lzma"
       },
       "wix": {
         "language": "en-US"
@@ -48,6 +51,14 @@
         "windowSize": {
           "width": 600,
           "height": 400
+        },
+        "appPosition": {
+          "x": 160,
+          "y": 200
+        },
+        "applicationFolderPosition": {
+          "x": 440,
+          "y": 200
         }
       }
     },

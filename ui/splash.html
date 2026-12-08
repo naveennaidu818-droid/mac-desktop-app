@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VitelGlobal Desktop</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        user-select: none;
+      }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #f6f8ff;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .splash-card {
+        width: 100%;
+        height: 100%;
+        background: linear-gradient(160deg, #ffffff 0%, #f1f5ff 100%);
+        border: 1px solid #dbe4ff;
+        border-radius: 18px;
+        box-shadow: 0 20px 44px rgba(16, 77, 157, 0.14);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        padding: 32px;
+      }
+      .brand {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      .brand-title {
+        font-size: 20px;
+        font-weight: 700;
+        color: #0f172a;
+        letter-spacing: 0.4px;
+      }
+      .brand-sub {
+        font-size: 12px;
+        color: #64748b;
+        letter-spacing: 0.2px;
+      }
+      .spinner {
+        width: 34px;
+        height: 34px;
+        border: 3px solid #dbe4ff;
+        border-top-color: #f97316;
+        border-radius: 50%;
+        animation: spin 0.85s linear infinite;
+      }
+      .status {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 500;
+        color: #475569;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="splash-card">
+      <div class="brand">
+        <svg width="64" height="50" viewBox="0 0 36 28" fill="none" aria-hidden="true">
+          <path d="M2 4L14.5 24L22 10L16 10L13 15.5L8 4H2Z" fill="#F59E0B"/>
+          <path d="M14.5 24L34 4H26.5L16.5 19.5L14.5 24Z" fill="#EA580C"/>
+        </svg>
+        <div class="brand-title">VITEL GLOBAL</div>
+        <div class="brand-sub">Unified Communications Desktop</div>
+      </div>
+      <div class="spinner" aria-label="Loading"></div>
+      <p class="status">Starting VitelGlobal Desktop...</p>
+    </div>
+  </body>
+</html>
