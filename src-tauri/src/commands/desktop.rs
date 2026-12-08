@@ -212,6 +212,12 @@ pub fn prewarm_incoming_call_window<R: Runtime>(app: &AppHandle<R>) {
     .skip_taskbar(true)
     .visible(false)
     .focused(false)
+    .additional_browser_args(
+        "--autoplay-policy=no-user-gesture-required \
+         --disable-background-timer-throttling \
+         --disable-renderer-backgrounding \
+         --disable-backgrounding-occluded-windows",
+    )
     .on_page_load(|_win, payload| {
         log::info!(
             "Incoming-call popup load {:?}: {}",
@@ -229,7 +235,7 @@ pub fn prewarm_incoming_call_window<R: Runtime>(app: &AppHandle<R>) {
         let logical_w = size.width as f64 / scale;
         let logical_h = size.height as f64 / scale;
         let x = origin_x + (logical_w - 400.0).max(20.0);
-        let y = origin_y + (logical_h - 255.0).max(20.0);
+        let y = origin_y + (logical_h - 360.0).max(20.0);
         builder = builder.position(x, y);
     }
 
@@ -286,7 +292,7 @@ pub fn show_incoming_call_popup<R: Runtime>(
                 let logical_w = size.width as f64 / scale;
                 let logical_h = size.height as f64 / scale;
                 let x = origin_x + (logical_w - 400.0).max(20.0);
-                let y = origin_y + (logical_h - 255.0).max(20.0);
+                let y = origin_y + (logical_h - 360.0).max(20.0);
                 let _ = win.set_position(tauri::LogicalPosition::new(x, y));
             }
             let _ = win.unminimize();
