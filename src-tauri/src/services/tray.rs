@@ -11,6 +11,7 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+    crate::services::badge::reapply_unread_badge(app);
 }
 
 /// Initializes the native system tray icon and context menu.

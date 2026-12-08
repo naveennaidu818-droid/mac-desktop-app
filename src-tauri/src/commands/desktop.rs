@@ -1,3 +1,4 @@
+use std::sync::Mutex;
 use serde::Serialize;
 use tauri::{AppHandle, Manager, Runtime, UserAttentionType, Webview, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -255,6 +256,19 @@ pub fn prewarm_incoming_call_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
+static PENDING_INCOMING_CALL_PAYLOAD: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+
+#[tauri::command]
+pub fn get_incoming_call_payload<R: Runtime>(
+    webview: Webview<R>,
+) -> Result<Option<serde_json::Value>, String> {
+    ensure_trusted_origin(&webview)?;
+    let guard = PENDING_INCOMING_CALL_PAYLOAD
+        .lock()
+        .map_err(|_| "Failed to lock incoming call payload".to_string())?;
+    Ok(guard.clone())
+}
+
 #[tauri::command]
 pub fn show_incoming_call_popup<R: Runtime>(
     webview: Webview<R>,
@@ -274,6 +288,9 @@ pub fn show_incoming_call_popup<R: Runtime>(
         "body": clean_body,
         "data": data_val
     });
+    if let Ok(mut guard) = PENDING_INCOMING_CALL_PAYLOAD.lock() {
+        *guard = Some(init_payload.clone());
+    }
 
     let app_for_ui = app.clone();
     app.run_on_main_thread(move || {
@@ -311,6 +328,9 @@ pub fn hide_incoming_call_popup<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<(), String> {
     ensure_trusted_origin(&webview)?;
+    if let Ok(mut guard) = PENDING_INCOMING_CALL_PAYLOAD.lock() {
+        *guard = None;
+    }
     let app_for_ui = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
@@ -332,6 +352,9 @@ pub fn respond_incoming_call<R: Runtime>(
 ) -> Result<(), String> {
     ensure_trusted_origin(&webview)?;
     log::info!("Incoming call popup action: {action}");
+    if let Ok(mut guard) = PENDING_INCOMING_CALL_PAYLOAD.lock() {
+        *guard = None;
+    }
 
     let app_for_ui = app.clone();
     let action_clone = action.clone();
@@ -365,6 +388,10 @@ pub fn respond_incoming_call<R: Runtime>(
             obj.insert(
                 "notificationAction".to_string(),
                 serde_json::Value::String(normalized_action.to_string()),
+            );
+            obj.insert(
+                "video".to_string(),
+                serde_json::Value::Bool(is_video),
             );
             obj.insert(
                 "answerImmediately".to_string(),

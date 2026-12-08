@@ -18,6 +18,7 @@
     "allow-retry-connection",
     "allow-open-log-directory",
     "allow-respond-incoming-call",
-    "allow-hide-incoming-call-popup"
+    "allow-hide-incoming-call-popup",
+    "allow-get-incoming-call-payload"
   ]
 }

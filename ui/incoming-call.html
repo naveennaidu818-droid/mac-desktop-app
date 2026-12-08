@@ -183,7 +183,7 @@
       </div>
       <div class="actions">
         <button id="answerBtn" class="btn btn-answer" type="button">Answer</button>
-        <button id="declineBtn" class="btn btn-decline" type="button">Reject</button>
+        <button id="declineBtn" class="btn btn-decline" type="button">Decline</button>
       </div>
     </div>
 
@@ -221,6 +221,12 @@
           (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
         if (invoker) return invoker(cmd, args || {});
         return Promise.resolve();
+      }
+
+      if (!window.__VG_INCOMING_CALL__) {
+        invokeCmd("get_incoming_call_payload").then((payload) => {
+          if (payload) applyIncomingPayload(payload);
+        }).catch(() => {});
       }
 
       document.getElementById("answerBtn").addEventListener("click", () => {

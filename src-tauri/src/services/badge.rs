@@ -95,14 +95,7 @@ pub fn render_badge_rgba(count: u32) -> Vec<u8> {
     rgba
 }
 
-/// Updates the native taskbar/dock unread badge and tray tooltip when the count changes.
-pub fn update_unread_badge<R: Runtime>(app: &AppHandle<R>, count: u32) -> Result<(), String> {
-    let prev = LAST_BADGE_COUNT.swap(count, Ordering::SeqCst);
-    if count != 0 && prev == count {
-        return Ok(());
-    }
-    log::info!("Updating unread badge count: {count}");
-
+fn apply_badge_to_window<R: Runtime>(app: &AppHandle<R>, count: u32) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
         #[cfg(target_os = "windows")]
         {
@@ -138,6 +131,24 @@ pub fn update_unread_badge<R: Runtime>(app: &AppHandle<R>, count: u32) -> Result
     }
 
     Ok(())
+}
+
+/// Updates the native taskbar/dock unread badge and tray tooltip when the count changes.
+pub fn update_unread_badge<R: Runtime>(app: &AppHandle<R>, count: u32) -> Result<(), String> {
+    let prev = LAST_BADGE_COUNT.swap(count, Ordering::SeqCst);
+    if count != 0 && prev == count {
+        return Ok(());
+    }
+    log::info!("Updating unread badge count: {count}");
+    apply_badge_to_window(app, count)
+}
+
+/// Re-applies the latest unread badge after restoring or showing the main window from tray.
+pub fn reapply_unread_badge<R: Runtime>(app: &AppHandle<R>) {
+    let count = LAST_BADGE_COUNT.load(Ordering::SeqCst);
+    if count != u32::MAX {
+        let _ = apply_badge_to_window(app, count);
+    }
 }
 
 #[cfg(test)]

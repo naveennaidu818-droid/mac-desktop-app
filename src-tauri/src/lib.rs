@@ -80,6 +80,7 @@ pub fn run() {
             commands::desktop::show_incoming_call_popup,
             commands::desktop::hide_incoming_call_popup,
             commands::desktop::respond_incoming_call,
+            commands::desktop::get_incoming_call_payload,
             commands::desktop::check_for_updates,
             commands::security_bridge::store_secure_value,
             commands::security_bridge::read_secure_value,
@@ -149,20 +150,27 @@ pub fn run() {
                     if (invoker) {
                       return invoker(cmd, args || {}).catch(function(err) {
                         console.warn("[VitelGlobalBridge] invoke failed:", cmd, err);
+                        throw err;
                       });
                     }
                   } catch (err) {
                     console.warn("[VitelGlobalBridge] invoke error:", cmd, err);
+                    return Promise.reject(err);
                   }
-                  return Promise.resolve();
+                  return Promise.reject(new Error("Tauri invoker unavailable"));
                 };
 
                 var lastSentBadge = -1;
-                var sendBadge = function(count, _fromExplicitApi) {
+                var hasExplicitBadge = false;
+                var sendBadge = function(count, fromExplicitApi) {
                   var n = Math.max(0, Math.min(9999, Number(count) || 0));
-                  if (n === lastSentBadge) return Promise.resolve();
+                  if (fromExplicitApi) {
+                    hasExplicitBadge = true;
+                  }
+                  if (n !== 0 && n === lastSentBadge) return Promise.resolve();
+                  if (n === 0 && lastSentBadge === 0 && !fromExplicitApi) return Promise.resolve();
                   lastSentBadge = n;
-                  return tauriInvoke("set_unread_badge", { count: n });
+                  return tauriInvoke("set_unread_badge", { count: n }).catch(function() {});
                 };
 
                 var sendNotify = function(title, body, payloadObj) {
@@ -173,27 +181,36 @@ pub fn run() {
                   return tauriInvoke("send_native_notification", { title: t, body: b, payloadJson: pJson });
                 };
 
-                var isIncomingCallType = function(type, title) {
+                var isIncomingCallType = function(type, title, data) {
                   var t = String(type || "").trim().toLowerCase();
-                  if (t === "incoming-call" || t === "call" || t === "ringing") return true;
+                  var dt = String((data && data.type) || "").trim().toLowerCase();
+                  if (
+                    t === "incoming-call" || t === "call" || t === "ringing" ||
+                    t.indexOf("incoming-call") === 0 || t.indexOf("ringing") === 0 ||
+                    dt === "incoming-call" || dt === "ringing"
+                  ) return true;
                   var tl = String(title || "").toLowerCase();
                   return tl.indexOf("incoming") !== -1 && tl.indexOf("call") !== -1;
                 };
-                var isCallEndedType = function(type) {
+                var isCallEndedType = function(type, data) {
                   var t = String(type || "").trim().toLowerCase();
-                  return t === "missed-call" || t === "call-ended" || t === "ended";
+                  var dt = String((data && data.type) || "").trim().toLowerCase();
+                  return (
+                    t === "missed-call" || t === "call-ended" || t === "ended" ||
+                    t.indexOf("missed-call") === 0 || dt === "missed-call" || dt === "call-ended"
+                  );
                 };
                 var showIncomingPopup = function(title, body, dataObj) {
-                  tauriInvoke("flash_window", { flash: true });
+                  tauriInvoke("flash_window", { flash: true }).catch(function(){});
                   tauriInvoke("show_incoming_call_popup", {
                     title: String(title || "Incoming Audio Call"),
                     body: String(body || ""),
                     dataJson: JSON.stringify(dataObj || {})
-                  });
+                  }).catch(function(){});
                 };
                 var hideIncomingPopup = function() {
-                  tauriInvoke("hide_incoming_call_popup");
-                  tauriInvoke("flash_window", { flash: false });
+                  tauriInvoke("hide_incoming_call_popup").catch(function(){});
+                  tauriInvoke("flash_window", { flash: false }).catch(function(){});
                 };
 
                 // 1. Provide complete window.vitelDesktop bridge expected by the hosted VitelGlobal app
@@ -231,13 +248,16 @@ pub fn run() {
                         screen: o.screen || null,
                         data: o.data || {}
                       };
-                      sendNotify(title, body, payload);
-                      if (isIncomingCallType(o.type, title)) {
+                      var isCall = isIncomingCallType(o.type, title, o.data);
+                      if (isCall) {
                         showIncomingPopup(title, body, o.data || {});
-                      } else if (isCallEndedType(o.type)) {
+                      } else if (isCallEndedType(o.type, o.data)) {
                         hideIncomingPopup();
                       }
-                      return Promise.resolve(true);
+                      return sendNotify(title, body, payload).then(
+                        function() { return true; },
+                        function() { return isCall; }
+                      );
                     },
                     flashFrame: function(flag) {
                       return tauriInvoke("flash_window", { flash: !!flag }).catch(function(){});
@@ -306,30 +326,36 @@ pub fn run() {
                     this.onclose = null;
                     this.onerror = null;
                     this.onshow = null;
-                    this._isIncomingCall = isIncomingCallType(opts.type || opts.tag, this.title);
-                    sendNotify(this.title, this.body, {
+                    this._isIncomingCall = isIncomingCallType(opts.type || opts.tag, this.title, opts.data);
+                    var notifPayload = {
                       type: opts.type || opts.tag || (this._isIncomingCall ? "incoming-call" : null),
+                      screen: opts.data && opts.data.screen ? opts.data.screen : null,
                       data: opts.data || {}
-                    });
+                    };
                     if (this._isIncomingCall) {
                       showIncomingPopup(this.title, this.body, opts.data || {});
-                    } else if (isCallEndedType(opts.type || opts.tag)) {
+                    } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                       hideIncomingPopup();
                     }
-                    if (NativeNotification && NativeNotification.permission === "granted") {
-                      try {
-                        var n = new NativeNotification(title, options);
-                        var self = this;
-                        n.onclick = function(ev) {
-                          tauriInvoke("focus_window", {});
-                          if (typeof self.onclick === "function") self.onclick(ev);
-                        };
-                        n.onclose = function(ev) {
-                          if (typeof self.onclose === "function") self.onclose(ev);
-                        };
-                        this._native = n;
-                      } catch (_) {}
-                    }
+                    var self = this;
+                    sendNotify(this.title, this.body, notifPayload).catch(function() {
+                      if (NativeNotification && NativeNotification.permission === "granted") {
+                        try {
+                          var n = new NativeNotification(title, options);
+                          n.onclick = function(ev) {
+                            tauriInvoke("focus_window", {}).catch(function(){});
+                            if (window.__vgDispatchNotificationClick) {
+                              window.__vgDispatchNotificationClick(notifPayload);
+                            }
+                            if (typeof self.onclick === "function") self.onclick(ev);
+                          };
+                          n.onclose = function(ev) {
+                            if (typeof self.onclose === "function") self.onclose(ev);
+                          };
+                          self._native = n;
+                        } catch (_) {}
+                      }
+                    });
                   };
                   VgNotification.prototype.close = function() {
                     if (this._native && typeof this._native.close === "function") {
@@ -367,14 +393,15 @@ pub fn run() {
                       var opts = options || {};
                       var t = String(title || "VitelGlobal Desktop");
                       var b = String(opts.body || "");
-                      var isCall = isIncomingCallType(opts.type || opts.tag, t);
+                      var isCall = isIncomingCallType(opts.type || opts.tag, t, opts.data);
                       sendNotify(t, b, {
                         type: opts.type || opts.tag || (isCall ? "incoming-call" : null),
+                        screen: opts.data && opts.data.screen ? opts.data.screen : null,
                         data: opts.data || {}
-                      });
+                      }).catch(function(){});
                       if (isCall) {
                         showIncomingPopup(t, b, opts.data || {});
-                      } else if (isCallEndedType(opts.type || opts.tag)) {
+                      } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                         hideIncomingPopup();
                       }
                       if (typeof origSwShow === "function") {
@@ -403,6 +430,9 @@ pub fn run() {
                 var syncTitleBadge = function() {
                   var m = (document.title || "").match(/^\((\d+)\)\s*/);
                   var c = m ? parseInt(m[1], 10) : 0;
+                  if (hasExplicitBadge && c === 0) {
+                    return;
+                  }
                   if (c !== lastTitleCount) {
                     lastTitleCount = c;
                     sendBadge(c, false);
@@ -411,7 +441,20 @@ pub fn run() {
                 window.addEventListener("vitelglobal:clear-call-toasts", hideIncomingPopup);
                 window.addEventListener("vitelglobal:clear-active-call-notification", hideIncomingPopup);
                 window.__vgDispatchNotificationAction = function(payload) {
-                  notifyActionCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
+                  if (notifyActionCbs.length > 0) {
+                    notifyActionCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
+                    return;
+                  }
+                  var p = payload || {};
+                  var d = p.data || {};
+                  var act = p.action || p.notificationAction || d.notificationAction || "";
+                  if (act === "answer" || act === "accept" || act === "accept-video" || d.answerImmediately) {
+                    window.dispatchEvent(new CustomEvent("vitelglobal:answer-incoming-call", {
+                      detail: Object.assign({ video: !!(d.video || d.isVideo || act === "accept-video") }, d)
+                    }));
+                  } else if (act === "decline" || act === "reject" || d.rejectImmediately) {
+                    window.dispatchEvent(new CustomEvent("vitelglobal:reject-incoming-call", { detail: d }));
+                  }
                 };
                 window.__vgDispatchNotificationClick = function(payload) {
                   if (notifyClickCbs.length === 0) {
