@@ -206,7 +206,7 @@ pub fn prewarm_incoming_call_window<R: Runtime>(app: &AppHandle<R>) {
         WebviewUrl::App("incoming-call.html".into()),
     )
     .title("VitelGlobal Incoming Call")
-    .inner_size(380.0, 195.0)
+    .inner_size(380.0, 168.0)
     .resizable(false)
     .decorations(false)
     .always_on_top(true)
@@ -411,8 +411,14 @@ pub fn respond_incoming_call<R: Runtime>(
             "notificationAction": normalized_action,
             "data": data_val
         });
+        log::info!(
+            "Dispatching incoming call action to main window: action={action}, normalized={normalized_action}"
+        );
         let js = format!("window.__vgDispatchNotificationAction && window.__vgDispatchNotificationAction({payload});");
-        let _ = main_win.eval(&js);
+        let main_for_eval = main_win.clone();
+        let _ = app.run_on_main_thread(move || {
+            let _ = main_for_eval.eval(&js);
+        });
     }
     Ok(())
 }

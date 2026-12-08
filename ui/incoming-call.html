@@ -30,29 +30,11 @@
         overflow: hidden;
       }
       .header {
-        background: #f1f5f9;
-        padding: 8px 14px;
+        padding: 6px 10px 0;
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        border-bottom: 1px solid #e2e8f0;
+        justify-content: flex-end;
         -webkit-app-region: drag;
-      }
-      .brand {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        font-size: 12px;
-        font-weight: 700;
-        color: #1e293b;
-        letter-spacing: 0.3px;
-      }
-      .brand-dot {
-        width: 16px;
-        height: 16px;
-        border-radius: 50%;
-        background: linear-gradient(135deg, #f97316, #ea580c);
-        display: inline-block;
       }
       .close-btn {
         -webkit-app-region: no-drag;
@@ -70,7 +52,7 @@
         color: #0f172a;
       }
       .body {
-        padding: 14px;
+        padding: 6px 14px 12px;
         display: flex;
         align-items: center;
         gap: 12px;
@@ -175,13 +157,6 @@
   <body>
     <div class="card">
       <div class="header">
-        <div class="brand">
-          <svg width="20" height="16" viewBox="0 0 36 28" fill="none" aria-hidden="true">
-            <path d="M2 4L14.5 24L22 10L16 10L13 15.5L8 4H2Z" fill="#F59E0B"/>
-            <path d="M14.5 24L34 4H26.5L16.5 19.5L14.5 24Z" fill="#EA580C"/>
-          </svg>
-          <span>VITEL GLOBAL</span>
-        </div>
         <button id="closeBtn" class="close-btn" title="Dismiss" type="button">×</button>
       </div>
       <div class="body">
@@ -216,7 +191,8 @@
       function applyIncomingPayload(payload) {
         const p = payload || {};
         const params = new URLSearchParams(window.location.search);
-        const title = p.title || params.get("title") || "Incoming Audio Call";
+        const rawTitle = p.title || params.get("title") || "Incoming Audio Call";
+        const title = String(rawTitle).replace(/^[\s📞📹🎥☎️📲]+/, "").trim() || "Incoming Audio Call";
         const body = p.body || params.get("body") || "";
         let dataObj = {};
         if (typeof p.data === "string") {
