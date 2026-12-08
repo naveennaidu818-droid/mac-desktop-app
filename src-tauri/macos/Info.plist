@@ -18,6 +18,8 @@
   <string>VitelGlobal needs screen recording permission so you can share your screen during calls and meetings.</string>
   <key>NSCameraUseContinuityCameraDeviceType</key>
   <true/>
+  <key>NSUserNotificationAlertStyle</key>
+  <string>alert</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>

@@ -50,6 +50,14 @@ pub fn send_native_notification<R: Runtime>(
 ) -> Result<(), String> {
     ensure_trusted_origin(&webview)?;
     let (clean_title, clean_body) = validate_notification(&title, &body)?;
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(state) = app.notification().permission_state() {
+            if state != tauri_plugin_notification::PermissionState::Granted {
+                let _ = app.notification().request_permission();
+            }
+        }
+    }
     log::info!("Sending native notification: {clean_title}");
     let mut builder = app.notification().builder().title(clean_title).body(clean_body);
     if let Some(raw) = payload_json {

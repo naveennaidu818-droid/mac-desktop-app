@@ -90,6 +90,22 @@ pub fn run() {
             let app_handle = app.handle().clone();
 
             services::notifications::ensure_windows_aumid();
+            #[cfg(target_os = "macos")]
+            {
+                match app_handle.notification().permission_state() {
+                    Ok(tauri_plugin_notification::PermissionState::Granted) => {
+                        log::info!("macOS notification permission already granted");
+                    }
+                    Ok(state) => {
+                        log::info!("macOS notification permission state: {:?}; requesting permission", state);
+                        let _ = app_handle.notification().request_permission();
+                    }
+                    Err(err) => {
+                        log::warn!("Failed to query macOS notification permission: {err}");
+                        let _ = app_handle.notification().request_permission();
+                    }
+                }
+            }
             setup_tray(&app_handle)?;
             setup_global_shortcuts(&app_handle);
             setup_deep_links(&app_handle);
