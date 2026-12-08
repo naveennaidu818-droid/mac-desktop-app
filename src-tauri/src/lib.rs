@@ -97,22 +97,7 @@ pub fn run() {
             let app_handle = app.handle().clone();
 
             services::notifications::ensure_windows_aumid();
-            #[cfg(target_os = "macos")]
-            {
-                match app_handle.notification().permission_state() {
-                    Ok(tauri_plugin_notification::PermissionState::Granted) => {
-                        log::info!("macOS notification permission already granted");
-                    }
-                    Ok(state) => {
-                        log::info!("macOS notification permission state: {:?}; requesting permission", state);
-                        let _ = app_handle.notification().request_permission();
-                    }
-                    Err(err) => {
-                        log::warn!("Failed to query macOS notification permission: {err}");
-                        let _ = app_handle.notification().request_permission();
-                    }
-                }
-            }
+            services::notifications::setup_macos_notifications(&app_handle);
             if let Err(err) = services::menu::setup_app_menu(&app_handle) {
                 log::error!("Failed to initialize application menu bar: {err}");
             }

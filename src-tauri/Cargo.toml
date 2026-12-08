@@ -48,6 +48,11 @@ windows-registry = "0.6"
 webview2-com = "0.39.1"
 windows = { version = "0.62.2", features = ["Win32_Foundation"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSObject", "NSString"] }
+block2 = "0.6"
+
 [profile.release]
 panic = "abort"
 codegen-units = 1
