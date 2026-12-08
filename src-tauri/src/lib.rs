@@ -119,7 +119,6 @@ pub fn run() {
 
             let nav_app = app_handle.clone();
             let popup_app = app_handle.clone();
-            let load_app = app_handle.clone();
 
             let main_window = WebviewWindowBuilder::new(
                 app,
@@ -463,10 +462,19 @@ pub fn run() {
                   }
                   notifyClickCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
                 };
-                var onReady = function() {
+                var pingWithRetry = function(attempt) {
                   var hasTauri = !!(window.__TAURI__ && window.__TAURI__.core);
                   var hasInternals = !!(window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
-                  tauriInvoke("bridge_ping", { msg: "Ready state=" + document.readyState + " tauri=" + hasTauri + " internals=" + hasInternals });
+                  if (!hasTauri && !hasInternals && attempt < 25) {
+                    setTimeout(function() { pingWithRetry(attempt + 1); }, 200);
+                    return;
+                  }
+                  tauriInvoke("bridge_ping", {
+                    msg: "Ready state=" + document.readyState + " tauri=" + hasTauri + " internals=" + hasInternals + " attempt=" + attempt
+                  }).catch(function(){});
+                };
+                var onReady = function() {
+                  pingWithRetry(0);
                   syncTitleBadge();
                   var titleEl = document.querySelector("title");
                   if (titleEl && typeof MutationObserver !== "undefined") {
@@ -484,12 +492,6 @@ pub fn run() {
             "#)
             .on_page_load(move |_window, payload| {
                 log::info!("WebView page load {:?}: {}", payload.event(), payload.url());
-                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
-                    let app_ui = load_app.clone();
-                    let _ = load_app.run_on_main_thread(move || {
-                        commands::desktop::prewarm_incoming_call_window(&app_ui);
-                    });
-                }
             })
             .on_navigation(move |url| match classify_navigation(url) {
                 NavigationDecision::AllowInApp => true,
