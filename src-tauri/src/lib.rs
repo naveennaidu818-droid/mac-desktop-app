@@ -187,15 +187,17 @@ pub fn run() {
                 };
 
                 var lastSentBadge = -1;
-                var hasExplicitBadge = false;
+                var explicitBadgeCount = 0;
                 var badgeRetryTimer = null;
                 var sendBadge = function(count, fromExplicitApi) {
                   var n = Math.max(0, Math.min(9999, Math.floor(Number(count) || 0)));
                   if (fromExplicitApi) {
-                    hasExplicitBadge = true;
+                    explicitBadgeCount = n;
+                    if (n === 0 && typeof readSidebarBadgeCount === "function") {
+                      n = Math.max(0, readSidebarBadgeCount());
+                    }
                   }
-                  if (n !== 0 && n === lastSentBadge) return Promise.resolve();
-                  if (n === 0 && !fromExplicitApi && lastSentBadge === 0) return Promise.resolve();
+                  if (n === lastSentBadge) return Promise.resolve();
                   return tauriInvoke("set_unread_badge", { count: n }).then(function() {
                     lastSentBadge = n;
                     if (badgeRetryTimer) {
@@ -569,17 +571,35 @@ pub fn run() {
                   }
                 } catch (_) {}
 
-                // 4. Sync unread count from "(N) VitelGlobal Desktop" document.title updates
-                var lastTitleCount = -1;
+                // 4. Sync unread count from document.title and sidebar nav badges (Chat, SMS, Call History, Voicemails, Meetings)
+                var readSidebarBadgeCount = function() {
+                  var total = 0;
+                  try {
+                    var routes = ["/call-history", "/chat", "/sms", "/voicemails", "/meetings", "/whatsapp"];
+                    for (var i = 0; i < routes.length; i++) {
+                      var link = document.querySelector('a[href="' + routes[i] + '"], a[href^="' + routes[i] + '?"]');
+                      if (!link) continue;
+                      var spans = link.querySelectorAll("span");
+                      var maxForLink = 0;
+                      for (var j = 0; j < spans.length; j++) {
+                        var txt = String(spans[j].textContent || "").trim();
+                        if (/^\d+\+?$/.test(txt)) {
+                          var val = parseInt(txt, 10) || 0;
+                          if (val > maxForLink) maxForLink = val;
+                        }
+                      }
+                      total += maxForLink;
+                    }
+                  } catch (_) {}
+                  return total;
+                };
                 var syncTitleBadge = function() {
                   var m = (document.title || "").match(/^\((\d+)\)\s*/);
-                  var c = m ? parseInt(m[1], 10) : 0;
-                  if (hasExplicitBadge && c === 0) {
-                    return;
-                  }
-                  if (c !== lastTitleCount) {
-                    lastTitleCount = c;
-                    sendBadge(c, false);
+                  var titleCount = m ? parseInt(m[1], 10) : 0;
+                  var sidebarCount = readSidebarBadgeCount();
+                  var effective = Math.max(explicitBadgeCount, titleCount, sidebarCount);
+                  if (effective !== lastSentBadge) {
+                    sendBadge(effective, false);
                   }
                 };
                 window.addEventListener("vitelglobal:clear-call-toasts", hideIncomingPopup);
