@@ -16,6 +16,7 @@ fn main() {
                 "show_incoming_call_popup",
                 "hide_incoming_call_popup",
                 "respond_incoming_call",
+                "get_incoming_call_payload",
                 "check_for_updates",
                 "store_secure_value",
                 "read_secure_value",
