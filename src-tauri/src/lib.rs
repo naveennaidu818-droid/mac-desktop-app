@@ -50,6 +50,12 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&["incoming-call", "splash"])
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED
+                        | tauri_plugin_window_state::StateFlags::FULLSCREEN,
+                )
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(
@@ -161,13 +167,13 @@ pub fn run() {
                     }
                     let ui_app = app_for_reveal.clone();
                     let _ = app_for_reveal.run_on_main_thread(move || {
+                        if let Some(sp) = ui_app.get_webview_window("splash") {
+                            let _ = sp.destroy();
+                        }
                         if let Some(win) = ui_app.get_webview_window("main") {
                             let _ = win.show();
                             let _ = win.unminimize();
                             let _ = win.set_focus();
-                        }
-                        if let Some(sp) = ui_app.get_webview_window("splash") {
-                            let _ = sp.close();
                         }
                     });
                 }
@@ -192,7 +198,6 @@ pub fn run() {
             .min_inner_size(900.0, 620.0)
             .resizable(true)
             .center()
-            .visible(false)
             .background_color(Color(246, 248, 255, 255))
             .additional_browser_args(
                 "--autoplay-policy=no-user-gesture-required \
@@ -729,10 +734,10 @@ pub fn run() {
                 });
             });
 
-            // Safety fallback: reveal main window after 5s even if a slow subresource delays Finished.
+            // Safety fallback: close splash and focus main window after 3s even if a slow subresource delays Finished.
             let _ = splash_window;
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 reveal_on_timeout();
             });
 
