@@ -291,6 +291,7 @@ pub fn run() {
                       var isCall = isIncomingCallType(o.type, title, o.data);
                       if (isCall) {
                         showIncomingPopup(title, body, o.data || {});
+                        return Promise.resolve(true);
                       } else if (isCallEndedType(o.type, o.data)) {
                         hideIncomingPopup();
                       }
@@ -301,9 +302,8 @@ pub fn run() {
                           function() { return false; }
                         );
                       }
-                      // On Windows, let notificationPlatformBridge proceed to WebView2's native
-                      // ServiceWorker / Browser Notification API so Windows Action Center toasts
-                      // and Answer/Decline/Open action buttons render cleanly without silent drops.
+                      // On Windows, non-call notifications (Chat, SMS, Voicemail, Missed Call)
+                      // proceed to WebView2's native ServiceWorker / Browser Notification API.
                       return Promise.resolve(false);
                     },
                     flashFrame: function(flag) {
@@ -404,6 +404,9 @@ pub fn run() {
                     };
                     if (this._isIncomingCall) {
                       showIncomingPopup(this.title, this.body, opts.data || {});
+                      if (!/Mac|Macintosh/i.test(navigator.userAgent || "")) {
+                        return;
+                      }
                     } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                       hideIncomingPopup();
                     }
@@ -496,6 +499,9 @@ pub fn run() {
                       var isCall = isIncomingCallType(opts.type || opts.tag, t, opts.data);
                       if (isCall) {
                         showIncomingPopup(t, b, opts.data || {});
+                        if (!/Mac|Macintosh/i.test(navigator.userAgent || "")) {
+                          return Promise.resolve();
+                        }
                       } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                         hideIncomingPopup();
                       }
