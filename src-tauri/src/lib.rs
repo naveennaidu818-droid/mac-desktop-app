@@ -219,13 +219,11 @@ pub fn run() {
                         screen: o.screen || null,
                         data: o.data || {}
                       };
+                      sendNotify(title, body, payload);
                       if (isIncomingCallType(o.type, title)) {
                         showIncomingPopup(title, body, o.data || {});
-                      } else {
-                        if (isCallEndedType(o.type)) {
-                          hideIncomingPopup();
-                        }
-                        sendNotify(title, body, payload);
+                      } else if (isCallEndedType(o.type)) {
+                        hideIncomingPopup();
                       }
                       return Promise.resolve(true);
                     },
@@ -297,11 +295,15 @@ pub fn run() {
                     this.onerror = null;
                     this.onshow = null;
                     this._isIncomingCall = isIncomingCallType(opts.type || opts.tag, this.title);
+                    sendNotify(this.title, this.body, {
+                      type: opts.type || opts.tag || (this._isIncomingCall ? "incoming-call" : null),
+                      data: opts.data || {}
+                    });
                     if (this._isIncomingCall) {
                       showIncomingPopup(this.title, this.body, opts.data || {});
-                      return;
+                    } else if (isCallEndedType(opts.type || opts.tag)) {
+                      hideIncomingPopup();
                     }
-                    sendNotify(this.title, this.body);
                     if (NativeNotification && NativeNotification.permission === "granted") {
                       try {
                         var n = new NativeNotification(title, options);
@@ -339,6 +341,29 @@ pub fn run() {
                     return Promise.resolve("granted");
                   };
                   window.Notification = VgNotification;
+
+                  if (typeof ServiceWorkerRegistration !== "undefined" && ServiceWorkerRegistration.prototype) {
+                    var origSwShow = ServiceWorkerRegistration.prototype.showNotification;
+                    ServiceWorkerRegistration.prototype.showNotification = function(title, options) {
+                      var opts = options || {};
+                      var t = String(title || "VitelGlobal Desktop");
+                      var b = String(opts.body || "");
+                      var isCall = isIncomingCallType(opts.type || opts.tag, t);
+                      sendNotify(t, b, {
+                        type: opts.type || opts.tag || (isCall ? "incoming-call" : null),
+                        data: opts.data || {}
+                      });
+                      if (isCall) {
+                        showIncomingPopup(t, b, opts.data || {});
+                      } else if (isCallEndedType(opts.type || opts.tag)) {
+                        hideIncomingPopup();
+                      }
+                      if (typeof origSwShow === "function") {
+                        try { return origSwShow.apply(this, arguments); } catch (_) {}
+                      }
+                      return Promise.resolve();
+                    };
+                  }
                 } catch (_) {}
 
                 // 3. Ensure navigator.setAppBadge / clearAppBadge are present & bridged

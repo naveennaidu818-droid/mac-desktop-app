@@ -188,25 +188,32 @@
     </div>
 
     <script>
-      const injected = window.__VG_INCOMING_CALL__ || {};
-      const params = new URLSearchParams(window.location.search);
-      const title = injected.title || params.get("title") || "Incoming Audio Call";
-      const body = injected.body || params.get("body") || "";
-      const dataJson =
-        typeof injected.data === "string"
-          ? injected.data
-          : injected.data
-          ? JSON.stringify(injected.data)
-          : params.get("data") || "{}";
+      let currentDataJson = "{}";
 
-      const lines = body.split("\n").map((s) => s.trim()).filter(Boolean);
-      const callerName = lines[0] || title;
-      const subText = lines.slice(1).join(" · ") || "VitelGlobal Desktop";
+      function applyIncomingPayload(payload) {
+        const p = payload || {};
+        const params = new URLSearchParams(window.location.search);
+        const title = p.title || params.get("title") || "Incoming Audio Call";
+        const body = p.body || params.get("body") || "";
+        currentDataJson =
+          typeof p.data === "string"
+            ? p.data
+            : p.data
+            ? JSON.stringify(p.data)
+            : params.get("data") || "{}";
 
-      document.getElementById("callType").textContent = title;
-      document.getElementById("caller").textContent = callerName;
-      document.getElementById("sub").textContent = subText;
-      document.getElementById("avatar").textContent = (callerName[0] || "V").toUpperCase();
+        const lines = body.split("\n").map((s) => s.trim()).filter(Boolean);
+        const callerName = lines[0] || title;
+        const subText = lines.slice(1).join(" · ") || "VitelGlobal Desktop";
+
+        document.getElementById("callType").textContent = title;
+        document.getElementById("caller").textContent = callerName;
+        document.getElementById("sub").textContent = subText;
+        document.getElementById("avatar").textContent = (callerName[0] || "V").toUpperCase();
+      }
+
+      window.__vgUpdateIncomingCall = applyIncomingPayload;
+      applyIncomingPayload(window.__VG_INCOMING_CALL__);
 
       function invokeCmd(cmd, args) {
         const invoker =
@@ -217,10 +224,10 @@
       }
 
       document.getElementById("answerBtn").addEventListener("click", () => {
-        invokeCmd("respond_incoming_call", { action: "answer", dataJson });
+        invokeCmd("respond_incoming_call", { action: "answer", dataJson: currentDataJson });
       });
       document.getElementById("declineBtn").addEventListener("click", () => {
-        invokeCmd("respond_incoming_call", { action: "decline", dataJson });
+        invokeCmd("respond_incoming_call", { action: "decline", dataJson: currentDataJson });
       });
       document.getElementById("closeBtn").addEventListener("click", () => {
         invokeCmd("hide_incoming_call_popup");

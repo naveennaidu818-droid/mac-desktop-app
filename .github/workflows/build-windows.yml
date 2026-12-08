@@ -1,4 +1,4 @@
-name: Build Windows Desktop (NSIS, MSI & Portable)
+name: Build Windows Desktop (MSI & NSIS Installer)
 
 on:
   workflow_dispatch:
@@ -45,20 +45,16 @@ jobs:
       - name: Build Tauri Windows installers (NSIS + MSI)
         run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
 
-      - name: Collect Windows artifacts into dist/windows
+      - name: Collect Windows installers into dist/windows
         shell: pwsh
         run: |
           $outDir = "dist/windows"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           $relDir = "src-tauri/target/x86_64-pc-windows-msvc/release"
-          Copy-Item "$relDir/vitelglobal-desktop.exe" "$outDir/VitelGlobal-portable-x64.exe" -Force
-          if (Test-Path "$relDir/WebView2Loader.dll") {
-            Copy-Item "$relDir/WebView2Loader.dll" "$outDir/WebView2Loader.dll" -Force
-          }
-          Get-ChildItem "$relDir/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem "$relDir/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item $_.FullName $outDir -Force
           }
-          Get-ChildItem "$relDir/bundle/msi" -Filter "*.msi" -ErrorAction SilentlyContinue | ForEach-Object {
+          Get-ChildItem "$relDir/bundle/nsis" -Filter "*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
             Copy-Item $_.FullName $outDir -Force
           }
           Get-ChildItem $outDir | Select-Object Name, Length

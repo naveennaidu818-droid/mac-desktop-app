@@ -204,10 +204,6 @@ pub async fn show_incoming_call_popup<R: Runtime>(
     let (clean_title, clean_body) = validate_notification(&title, &body)?;
     log::info!("Showing incoming call popup: {clean_title}");
 
-    if let Some(existing) = app.get_webview_window("incoming-call") {
-        let _ = existing.close();
-    }
-
     let data_val: serde_json::Value =
         serde_json::from_str(&data_json).unwrap_or(serde_json::Value::Object(Default::default()));
     let init_payload = serde_json::json!({
@@ -215,6 +211,18 @@ pub async fn show_incoming_call_popup<R: Runtime>(
         "body": clean_body,
         "data": data_val
     });
+
+    if let Some(existing) = app.get_webview_window("incoming-call") {
+        let js = format!(
+            "window.__VG_INCOMING_CALL__ = {init_payload}; window.__vgUpdateIncomingCall && window.__vgUpdateIncomingCall({init_payload});"
+        );
+        let _ = existing.eval(&js);
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_always_on_top(true);
+        return Ok(());
+    }
+
     let init_script = format!("window.__VG_INCOMING_CALL__ = {init_payload};");
 
     let mut builder = WebviewWindowBuilder::new(
