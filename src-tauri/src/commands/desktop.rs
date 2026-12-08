@@ -193,7 +193,7 @@ pub fn bridge_ping<R: Runtime>(webview: Webview<R>, msg: String) -> Result<(), S
 }
 
 #[tauri::command]
-pub async fn show_incoming_call_popup<R: Runtime>(
+pub fn show_incoming_call_popup<R: Runtime>(
     webview: Webview<R>,
     app: AppHandle<R>,
     title: String,
@@ -212,53 +212,68 @@ pub async fn show_incoming_call_popup<R: Runtime>(
         "data": data_val
     });
 
-    if let Some(existing) = app.get_webview_window("incoming-call") {
-        let js = format!(
-            "window.__VG_INCOMING_CALL__ = {init_payload}; window.__vgUpdateIncomingCall && window.__vgUpdateIncomingCall({init_payload});"
-        );
-        let _ = existing.eval(&js);
-        let _ = existing.unminimize();
-        let _ = existing.show();
-        let _ = existing.set_always_on_top(true);
-        return Ok(());
-    }
+    let app_for_ui = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(existing) = app_for_ui.get_webview_window("incoming-call") {
+            let js = format!(
+                "window.__VG_INCOMING_CALL__ = {init_payload}; window.__vgUpdateIncomingCall && window.__vgUpdateIncomingCall({init_payload});"
+            );
+            let _ = existing.eval(&js);
+            let _ = existing.unminimize();
+            let _ = existing.show();
+            let _ = existing.set_always_on_top(true);
+            return;
+        }
 
-    let init_script = format!("window.__VG_INCOMING_CALL__ = {init_payload};");
+        let init_script = format!("window.__VG_INCOMING_CALL__ = {init_payload};");
 
-    let mut builder = WebviewWindowBuilder::new(
-        &app,
-        "incoming-call",
-        WebviewUrl::App("incoming-call.html".into()),
-    )
-    .title("VitelGlobal Incoming Call")
-    .inner_size(380.0, 195.0)
-    .resizable(false)
-    .decorations(false)
-    .always_on_top(true)
-    .skip_taskbar(true)
-    .focused(true)
-    .initialization_script(&init_script)
-    .on_page_load(|_win, payload| {
-        log::info!(
-            "Incoming-call popup load {:?}: {}",
-            payload.event(),
-            payload.url()
-        );
-    });
+        let mut builder = WebviewWindowBuilder::new(
+            &app_for_ui,
+            "incoming-call",
+            WebviewUrl::App("incoming-call.html".into()),
+        )
+        .title("VitelGlobal Incoming Call")
+        .inner_size(380.0, 195.0)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .visible(true)
+        .focused(false)
+        .initialization_script(&init_script)
+        .on_page_load(|_win, payload| {
+            log::info!(
+                "Incoming-call popup load {:?}: {}",
+                payload.event(),
+                payload.url()
+            );
+        });
 
-    if let Ok(Some(monitor)) = app.primary_monitor() {
-        let size = monitor.size();
-        let scale = monitor.scale_factor();
-        let logical_w = size.width as f64 / scale;
-        let logical_h = size.height as f64 / scale;
-        let x = (logical_w - 400.0).max(20.0);
-        let y = (logical_h - 255.0).max(20.0);
-        builder = builder.position(x, y);
-    }
+        if let Ok(Some(monitor)) = app_for_ui.primary_monitor() {
+            let pos = monitor.position();
+            let size = monitor.size();
+            let scale = monitor.scale_factor();
+            let origin_x = pos.x as f64 / scale;
+            let origin_y = pos.y as f64 / scale;
+            let logical_w = size.width as f64 / scale;
+            let logical_h = size.height as f64 / scale;
+            let x = origin_x + (logical_w - 400.0).max(20.0);
+            let y = origin_y + (logical_h - 255.0).max(20.0);
+            builder = builder.position(x, y);
+        }
 
-    builder
-        .build()
-        .map_err(|e| format!("Failed to create incoming call popup: {e}"))?;
+        match builder.build() {
+            Ok(win) => {
+                let _ = win.show();
+                let _ = win.set_always_on_top(true);
+            }
+            Err(e) => {
+                log::error!("Failed to create incoming call popup: {e}");
+            }
+        }
+    })
+    .map_err(|e| format!("Failed to schedule incoming call popup: {e}"))?;
+
     Ok(())
 }
 
