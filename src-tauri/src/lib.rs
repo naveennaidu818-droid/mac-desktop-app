@@ -701,7 +701,7 @@ pub fn run() {
 }
 
 #[cfg(target_os = "windows")]
-fn install_windows_webview_permissions<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+fn install_windows_webview_permissions<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
     use webview2_com::{
         take_pwstr,
         Microsoft::Web::WebView2::Win32::{
