@@ -45,6 +45,8 @@ url = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
+webview2-com = "0.39.1"
+windows = { version = "0.62.2", features = ["Win32_Foundation"] }
 
 [profile.release]
 panic = "abort"

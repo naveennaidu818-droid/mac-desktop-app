@@ -101,9 +101,16 @@
         margin-bottom: 3px;
       }
       .call-type {
-        font-size: 12px;
-        font-weight: 600;
-        color: #334155;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #1e293b;
+      }
+      .call-type-icon {
+        color: #ef4444;
+        flex-shrink: 0;
       }
       .ringing {
         font-size: 11px;
@@ -181,7 +188,10 @@
         <div id="avatar" class="avatar">V</div>
         <div class="info">
           <div class="call-type-row">
-            <span id="callType" class="call-type">Incoming Audio Call</span>
+            <span class="call-type">
+              <svg class="call-type-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+              <span id="callType">Incoming Audio Call</span>
+            </span>
             <span class="ringing">● Ringing</span>
           </div>
           <div id="caller" class="caller">Incoming Call</div>
@@ -208,16 +218,29 @@
         const params = new URLSearchParams(window.location.search);
         const title = p.title || params.get("title") || "Incoming Audio Call";
         const body = p.body || params.get("body") || "";
-        currentDataJson =
-          typeof p.data === "string"
-            ? p.data
-            : p.data
-            ? JSON.stringify(p.data)
-            : params.get("data") || "{}";
+        let dataObj = {};
+        if (typeof p.data === "string") {
+          currentDataJson = p.data;
+          try { dataObj = JSON.parse(p.data) || {}; } catch (_) {}
+        } else if (p.data && typeof p.data === "object") {
+          dataObj = p.data;
+          currentDataJson = JSON.stringify(p.data);
+        } else {
+          currentDataJson = params.get("data") || "{}";
+          try { dataObj = JSON.parse(currentDataJson) || {}; } catch (_) {}
+        }
 
         const lines = body.split("\n").map((s) => s.trim()).filter(Boolean);
-        const callerName = lines[0] || title;
-        const subText = lines.slice(1).join(" · ") || "VitelGlobal Desktop";
+        const callerName =
+          lines[0] ||
+          dataObj.callerName ||
+          dataObj.senderName ||
+          dataObj.displayName ||
+          title;
+        const extOrNumber = dataObj.extension
+          ? `Extension ${dataObj.extension}`
+          : dataObj.callerNumber || dataObj.peerNumber || "";
+        const subText = lines.slice(1).join(" · ") || extOrNumber || "VitelGlobal Desktop";
 
         document.getElementById("callType").textContent = title;
         document.getElementById("caller").textContent = callerName;

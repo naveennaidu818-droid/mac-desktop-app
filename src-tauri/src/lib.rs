@@ -161,16 +161,45 @@ pub fn run() {
 
                 var lastSentBadge = -1;
                 var hasExplicitBadge = false;
+                var badgeRetryTimer = null;
                 var sendBadge = function(count, fromExplicitApi) {
-                  var n = Math.max(0, Math.min(9999, Number(count) || 0));
+                  var n = Math.max(0, Math.min(9999, Math.floor(Number(count) || 0)));
                   if (fromExplicitApi) {
                     hasExplicitBadge = true;
                   }
                   if (n !== 0 && n === lastSentBadge) return Promise.resolve();
                   if (n === 0 && !fromExplicitApi && lastSentBadge === 0) return Promise.resolve();
-                  lastSentBadge = n;
-                  return tauriInvoke("set_unread_badge", { count: n }).catch(function() {});
+                  return tauriInvoke("set_unread_badge", { count: n }).then(function() {
+                    lastSentBadge = n;
+                    if (badgeRetryTimer) {
+                      clearTimeout(badgeRetryTimer);
+                      badgeRetryTimer = null;
+                    }
+                  }).catch(function() {
+                    lastSentBadge = -1;
+                    if (!badgeRetryTimer) {
+                      badgeRetryTimer = setTimeout(function() {
+                        badgeRetryTimer = null;
+                        sendBadge(n, fromExplicitApi);
+                      }, 600);
+                    }
+                  });
                 };
+
+                var recentNotifKeys = {};
+                var shouldDeliverNotif = function(key) {
+                  if (!key) return true;
+                  var now = Date.now();
+                  for (var k in recentNotifKeys) {
+                    if (now - recentNotifKeys[k] > 10000) delete recentNotifKeys[k];
+                  }
+                  if (recentNotifKeys[key] && (now - recentNotifKeys[key]) < 2500) {
+                    return false;
+                  }
+                  recentNotifKeys[key] = now;
+                  return true;
+                };
+                var activeVgNotifications = [];
 
                 var sendNotify = function(title, body, payloadObj) {
                   var rawTitle = String(title || "").trim();
@@ -231,6 +260,18 @@ pub fn run() {
                     openLogs: function() {
                       return tauriInvoke("open_log_directory", {}).catch(function(){});
                     },
+                    openExternal: function(url) {
+                      return tauriInvoke("open_external_url", { url: String(url || "") }).catch(function(){});
+                    },
+                    getAutoLaunch: function() {
+                      return tauriInvoke("is_autostart_enabled", {}).catch(function(){ return false; });
+                    },
+                    setAutoLaunch: function(enabled) {
+                      return tauriInvoke("set_autostart", { enabled: !!enabled }).catch(function(){ return false; });
+                    },
+                    checkForUpdates: function() {
+                      return tauriInvoke("check_for_updates", {}).catch(function(){ return null; });
+                    },
                     home: function() {
                       window.location.href = "https://desktop.officemeetings.net";
                       return Promise.resolve();
@@ -288,7 +329,29 @@ pub fn run() {
                       if (!t || t === "incoming-call" || t === "call" || t === "ringing") {
                         hideIncomingPopup();
                       }
-                      return Promise.resolve();
+                      activeVgNotifications = activeVgNotifications.filter(function(n) {
+                        var nt = String((n && n._notifType) || "").toLowerCase();
+                        if (!t || nt === t || (t === "incoming-call" && (nt === "incoming-call" || nt === "call" || nt === "ringing"))) {
+                          try { n.close(); } catch (_) {}
+                          return false;
+                        }
+                        return true;
+                      });
+                      if ("serviceWorker" in navigator && navigator.serviceWorker.getRegistration) {
+                        navigator.serviceWorker.getRegistration().then(function(reg) {
+                          if (!reg || !reg.getNotifications) return;
+                          return reg.getNotifications().then(function(list) {
+                            (list || []).forEach(function(notif) {
+                              var nTag = String(notif.tag || "").toLowerCase();
+                              var nType = String((notif.data && notif.data.type) || "").toLowerCase();
+                              if (!t || nType === t || nTag.indexOf(t) === 0) {
+                                try { notif.close(); } catch (_) {}
+                              }
+                            });
+                          });
+                        }).catch(function(){});
+                      }
+                      return Promise.resolve(true);
                     },
                     getPendingNotificationClick: function() {
                       var p = pendingClick;
@@ -333,8 +396,9 @@ pub fn run() {
                     this.onerror = null;
                     this.onshow = null;
                     this._isIncomingCall = isIncomingCallType(opts.type || opts.tag, this.title, opts.data);
+                    this._notifType = opts.type || opts.tag || (this._isIncomingCall ? "incoming-call" : "general");
                     var notifPayload = {
-                      type: opts.type || opts.tag || (this._isIncomingCall ? "incoming-call" : null),
+                      type: this._notifType,
                       screen: opts.data && opts.data.screen ? opts.data.screen : null,
                       data: opts.data || {}
                     };
@@ -343,6 +407,11 @@ pub fn run() {
                     } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                       hideIncomingPopup();
                     }
+                    var dedupeKey = this._notifType + ":" + this.title + ":" + (opts.tag || (opts.data && (opts.data.callId || opts.data.conversationId || opts.data.id)) || "");
+                    if (!shouldDeliverNotif(dedupeKey)) {
+                      return;
+                    }
+                    activeVgNotifications.push(this);
                     var self = this;
                     var isMac = /Mac|Macintosh/i.test(navigator.userAgent || "");
                     if (isMac) {
@@ -364,7 +433,7 @@ pub fn run() {
                           } catch (_) {}
                         }
                       });
-                    } else if (NativeNotification) {
+                    } else if (NativeNotification && NativeNotification.permission === "granted") {
                       try {
                         var nWin = new NativeNotification(title, options);
                         nWin.onclick = function(ev) {
@@ -373,6 +442,9 @@ pub fn run() {
                             window.__vgDispatchNotificationClick(notifPayload);
                           }
                           if (typeof self.onclick === "function") self.onclick(ev);
+                        };
+                        nWin.onerror = function() {
+                          sendNotify(self.title, self.body, notifPayload).catch(function(){});
                         };
                         nWin.onclose = function(ev) {
                           if (typeof self.onclose === "function") self.onclose(ev);
@@ -427,19 +499,26 @@ pub fn run() {
                       } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                         hideIncomingPopup();
                       }
+                      var swFallback = function() {
+                        return sendNotify(t, b, {
+                          type: opts.type || opts.tag || (isCall ? "incoming-call" : null),
+                          screen: opts.data && opts.data.screen ? opts.data.screen : null,
+                          data: opts.data || {}
+                        }).catch(function(){});
+                      };
                       var isMac = /Mac|Macintosh/i.test(navigator.userAgent || "");
                       if (!isMac && typeof origSwShow === "function") {
-                        try { return origSwShow.apply(this, arguments); } catch (_) {}
+                        try {
+                          var swPromise = origSwShow.apply(this, arguments);
+                          if (swPromise && typeof swPromise.catch === "function") {
+                            return swPromise.catch(function() { return swFallback(); });
+                          }
+                          return Promise.resolve(swPromise);
+                        } catch (_) {
+                          return swFallback();
+                        }
                       }
-                      return sendNotify(t, b, {
-                        type: opts.type || opts.tag || (isCall ? "incoming-call" : null),
-                        screen: opts.data && opts.data.screen ? opts.data.screen : null,
-                        data: opts.data || {}
-                      }).catch(function(){});
-                      if (typeof origSwShow === "function") {
-                        try { return origSwShow.apply(this, arguments); } catch (_) {}
-                      }
-                      return Promise.resolve();
+                      return swFallback();
                     };
                   }
                 } catch (_) {}
@@ -564,6 +643,19 @@ pub fn run() {
             })
             .build()?;
 
+            #[cfg(target_os = "windows")]
+            install_windows_webview_permissions(&main_window);
+
+            // Prewarm incoming-call popup safely after startup so first call renders with zero white flash.
+            let prewarm_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+                let ui_handle = prewarm_handle.clone();
+                let _ = prewarm_handle.run_on_main_thread(move || {
+                    commands::desktop::prewarm_incoming_call_window(&ui_handle);
+                });
+            });
+
             // Close-to-tray behavior: keep SIP/WebRTC/Chat alive in the background.
             let win_clone = main_window.clone();
             main_window.on_window_event(move |event| {
@@ -606,4 +698,71 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running VitelGlobal Desktop");
+}
+
+#[cfg(target_os = "windows")]
+fn install_windows_webview_permissions<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    use webview2_com::{
+        take_pwstr,
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA,
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ,
+            COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION,
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE,
+            COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS,
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+        },
+        PermissionRequestedEventHandler,
+    };
+    use windows::core::PWSTR;
+
+    let _ = window.with_webview(|webview| unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            log::warn!("Failed to access ICoreWebView2 for permission handler");
+            return;
+        };
+        let mut token: i64 = 0;
+        let handler = PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let mut kind = Default::default();
+            if args.PermissionKind(&mut kind).is_err() {
+                return Ok(());
+            }
+            let mut uri_ptr = PWSTR::null();
+            let uri_str = if args.Uri(&mut uri_ptr).is_ok() {
+                take_pwstr(uri_ptr)
+            } else {
+                String::new()
+            };
+            let is_trusted = uri_str.starts_with("https://desktop.officemeetings.net")
+                || uri_str.contains(".officemeetings.net")
+                || uri_str.contains(".vitelglobal.com")
+                || uri_str.starts_with("http://tauri.localhost")
+                || uri_str.starts_with("https://tauri.localhost");
+
+            if is_trusted
+                && matches!(
+                    kind,
+                    COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS
+                        | COREWEBVIEW2_PERMISSION_KIND_MICROPHONE
+                        | COREWEBVIEW2_PERMISSION_KIND_CAMERA
+                        | COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION
+                        | COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ
+                        | COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS
+                )
+            {
+                let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                let _ = args.SetHandled(true);
+            }
+            Ok(())
+        }));
+        if let Err(err) = core.add_PermissionRequested(&handler, &mut token) {
+            log::warn!("Failed to register WebView2 PermissionRequested handler: {err}");
+        } else {
+            log::info!("Registered WebView2 PermissionRequested handler for notifications/media");
+        }
+    });
 }
