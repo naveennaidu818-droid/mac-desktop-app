@@ -1,0 +1,208 @@
+name: Build Windows Microsoft Store (MSIX)
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload_to_store:
+        description: "Upload MSIX package to Microsoft Partner Center draft submission"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - main
+      - tauri-desktop
+    paths:
+      - "src-tauri/**"
+      - "ui/**"
+      - ".github/workflows/build-windows-store.yml"
+
+permissions:
+  contents: read
+
+env:
+  AZURE_TENANT_ID: "8d4d1e0a-4b89-440f-bf8a-5e3641787d5a"
+  AZURE_CLIENT_ID: "9c035dc0-9828-4359-8d20-8a1dd526fc05"
+
+jobs:
+  build-msix:
+    name: Build Windows x64 MSIX (Microsoft Store)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Run Rust unit tests (App Store feature)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features appstore
+
+      - name: Build Windows App Store binary (no self-updater)
+        run: |
+          npx tauri build `
+            --no-bundle `
+            --target x86_64-pc-windows-msvc `
+            --config src-tauri/tauri.appstore.conf.json `
+            -- --no-default-features --features appstore
+
+      - name: Stage and package Microsoft Store MSIX
+        shell: pwsh
+        env:
+          MS_STORE_PACKAGE_NAME: ${{ secrets.MS_STORE_PACKAGE_NAME }}
+          MS_STORE_PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
+          MS_STORE_PUBLISHER_DISPLAY_NAME: ${{ secrets.MS_STORE_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $pkgName = if ($env:MS_STORE_PACKAGE_NAME) { $env:MS_STORE_PACKAGE_NAME } else { "VitelGlobal.VitelglobalDesktop" }
+          $publisher = if ($env:MS_STORE_PUBLISHER) { $env:MS_STORE_PUBLISHER } else { "CN=VitelGlobal" }
+          $pubDisplay = if ($env:MS_STORE_PUBLISHER_DISPLAY_NAME) { $env:MS_STORE_PUBLISHER_DISPLAY_NAME } else { "Vitel Global Communications" }
+
+          $pkgJson = Get-Content "package.json" -Raw | ConvertFrom-Json
+          $version4 = "$($pkgJson.version).0"
+
+          $stageDir = "$env:RUNNER_TEMP\msix-stage"
+          $assetsDir = "$stageDir\Assets"
+          New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
+
+          $exePath = "src-tauri\target\x86_64-pc-windows-msvc\release\vitelglobal-desktop.exe"
+          if (-not (Test-Path $exePath)) {
+            throw "Built executable not found at $exePath"
+          }
+          Copy-Item $exePath "$stageDir\VitelGlobal.exe" -Force
+
+          $iconFiles = @(
+            "StoreLogo.png",
+            "Square44x44Logo.png",
+            "Square71x71Logo.png",
+            "Square150x150Logo.png",
+            "Square310x310Logo.png"
+          )
+          foreach ($f in $iconFiles) {
+            Copy-Item "src-tauri\icons\$f" "$assetsDir\$f" -Force
+          }
+
+          $manifest = Get-Content "src-tauri\windows\AppxManifest.xml.template" -Raw
+          $manifest = $manifest.Replace("__MS_STORE_PACKAGE_NAME__", $pkgName)
+          $manifest = $manifest.Replace("__MS_STORE_PUBLISHER__", $publisher)
+          $manifest = $manifest.Replace("__MS_STORE_PUBLISHER_DISPLAY_NAME__", $pubDisplay)
+          $manifest = $manifest.Replace("__MS_STORE_VERSION__", $version4)
+          [System.IO.File]::WriteAllText("$stageDir\AppxManifest.xml", $manifest, (New-Object System.Text.UTF8Encoding($false)))
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $makeappx) {
+            throw "makeappx.exe not found in Windows Kits 10 SDK"
+          }
+
+          New-Item -ItemType Directory -Force -Path "dist\msix" | Out-Null
+          $msixOut = "dist\msix\VitelGlobal_$($pkgJson.version)_x64.msix"
+          & $makeappx.FullName pack /d $stageDir /p $msixOut /o
+          if ($LASTEXITCODE -ne 0) {
+            throw "makeappx.exe failed with exit code $LASTEXITCODE"
+          }
+
+          Get-Item $msixOut | Select-Object Name, Length
+
+      - name: Upload Microsoft Store MSIX artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vitelglobal-desktop-windows-msix
+          if-no-files-found: error
+          path: dist/msix/*.msix
+
+      - name: Upload MSIX to Microsoft Partner Center (manual dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_to_store == true }}
+        shell: pwsh
+        env:
+          MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+          MS_STORE_APP_ID: ${{ secrets.MS_STORE_APP_ID }}
+          MS_STORE_PACKAGE_NAME: ${{ secrets.MS_STORE_PACKAGE_NAME }}
+          MS_STORE_PUBLISHER: ${{ secrets.MS_STORE_PUBLISHER }}
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          foreach ($req in @("MS_STORE_CLIENT_SECRET", "MS_STORE_APP_ID", "MS_STORE_PACKAGE_NAME", "MS_STORE_PUBLISHER")) {
+            $val = [Environment]::GetEnvironmentVariable($req)
+            if ([string]::IsNullOrWhiteSpace($val)) {
+              throw "Missing required GitHub secret: $req"
+            }
+          }
+
+          $tokenResp = Invoke-RestMethod -Method Post `
+            -Uri "https://login.microsoftonline.com/$($env:AZURE_TENANT_ID)/oauth2/token" `
+            -ContentType "application/x-www-form-urlencoded" `
+            -Body @{
+              grant_type    = "client_credentials"
+              client_id     = $env:AZURE_CLIENT_ID
+              client_secret = $env:MS_STORE_CLIENT_SECRET
+              resource      = "https://manage.devcenter.microsoft.com"
+            }
+          $headers = @{ Authorization = "Bearer $($tokenResp.access_token)" }
+
+          $appUrl = "https://manage.devcenter.microsoft.com/v1.0/my/applications/$($env:MS_STORE_APP_ID)"
+          $appInfo = Invoke-RestMethod -Method Get -Uri $appUrl -Headers $headers
+
+          if ($appInfo.pendingApplicationSubmission) {
+            $subId = $appInfo.pendingApplicationSubmission.id
+            Write-Host "Updating existing pending submission: $subId"
+            $sub = Invoke-RestMethod -Method Get -Uri "$appUrl/submissions/$subId" -Headers $headers
+          } else {
+            Write-Host "Creating new Partner Center submission..."
+            $sub = Invoke-RestMethod -Method Post -Uri "$appUrl/submissions" -Headers $headers
+            $subId = $sub.id
+          }
+
+          $msixFile = Get-ChildItem "dist\msix\*.msix" | Select-Object -First 1
+          if (-not $msixFile) {
+            throw "MSIX file not found in dist\msix"
+          }
+
+          $zipPath = "$env:RUNNER_TEMP\store-upload.zip"
+          Compress-Archive -Path $msixFile.FullName -DestinationPath $zipPath -Force
+
+          foreach ($pkg in $sub.applicationPackages) {
+            $pkg.fileStatus = "PendingDelete"
+          }
+          $sub.applicationPackages += @{
+            fileName   = $msixFile.Name
+            fileStatus = "PendingUpload"
+          }
+
+          $subJson = $sub | ConvertTo-Json -Depth 20
+          $updated = Invoke-RestMethod -Method Put `
+            -Uri "$appUrl/submissions/$subId" `
+            -Headers $headers `
+            -ContentType "application/json" `
+            -Body $subJson
+
+          $uploadUrl = $updated.fileUploadUrl
+          if (-not $uploadUrl) {
+            throw "Partner Center did not return fileUploadUrl"
+          }
+
+          Invoke-RestMethod -Method Put `
+            -Uri $uploadUrl `
+            -Headers @{ "x-ms-blob-type" = "BlockBlob" } `
+            -InFile $zipPath `
+            -ContentType "application/zip"
+
+          Write-Host "Uploaded $($msixFile.Name) to Partner Center submission $subId. Review & submit in Partner Center."
