@@ -98,7 +98,7 @@ pub fn render_badge_rgba(count: u32) -> Vec<u8> {
 /// Updates the native taskbar/dock unread badge and tray tooltip when the count changes.
 pub fn update_unread_badge<R: Runtime>(app: &AppHandle<R>, count: u32) -> Result<(), String> {
     let prev = LAST_BADGE_COUNT.swap(count, Ordering::SeqCst);
-    if prev == count {
+    if count != 0 && prev == count {
         return Ok(());
     }
     log::info!("Updating unread badge count: {count}");

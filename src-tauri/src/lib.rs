@@ -157,17 +157,16 @@ pub fn run() {
                 };
 
                 var lastSentBadge = -1;
-                var hasExplicitBadge = false;
-                var sendBadge = function(count, fromExplicitApi) {
+                var sendBadge = function(count, _fromExplicitApi) {
                   var n = Math.max(0, Math.min(9999, Number(count) || 0));
-                  if (fromExplicitApi) hasExplicitBadge = true;
-                  if (n === lastSentBadge) return Promise.resolve();
+                  if (n !== 0 && n === lastSentBadge) return Promise.resolve();
                   lastSentBadge = n;
                   return tauriInvoke("set_unread_badge", { count: n });
                 };
 
                 var sendNotify = function(title, body, payloadObj) {
-                  var t = String(title || "VitelGlobal Desktop").slice(0, 120);
+                  var rawTitle = String(title || "").trim();
+                  var t = (rawTitle || "VitelGlobal Desktop").slice(0, 120);
                   var b = String(body || "").slice(0, 500);
                   var pJson = payloadObj ? JSON.stringify(payloadObj) : null;
                   return tauriInvoke("send_native_notification", { title: t, body: b, payloadJson: pJson });
@@ -207,6 +206,18 @@ pub fn run() {
                   });
 
                   window.vitelDesktop = {
+                    getInfo: function() {
+                      return tauriInvoke("get_app_version", {}).then(function(ver) {
+                        return { version: ver || "1.0.0", platform: navigator.platform || "", isDesktop: true, shell: "tauri" };
+                      });
+                    },
+                    openLogs: function() {
+                      return tauriInvoke("open_log_directory", {}).catch(function(){});
+                    },
+                    home: function() {
+                      window.location.href = "https://desktop.officemeetings.net";
+                      return Promise.resolve();
+                    },
                     setBadgeCount: function(count) {
                       return sendBadge(count, true);
                     },
@@ -320,9 +331,6 @@ pub fn run() {
                     }
                   };
                   VgNotification.prototype.close = function() {
-                    if (this._isIncomingCall) {
-                      hideIncomingPopup();
-                    }
                     if (this._native && typeof this._native.close === "function") {
                       try { this._native.close(); } catch (_) {}
                     }
@@ -379,11 +387,9 @@ pub fn run() {
                   }
                 } catch (_) {}
 
-                // 4. Fallback: sync unread count from "(N) VitelGlobal Desktop" document.title updates
-                //    only when the app has not used the explicit setBadgeCount/setAppBadge APIs.
+                // 4. Sync unread count from "(N) VitelGlobal Desktop" document.title updates
                 var lastTitleCount = -1;
                 var syncTitleBadge = function() {
-                  if (hasExplicitBadge) return;
                   var m = (document.title || "").match(/^\((\d+)\)\s*/);
                   var c = m ? parseInt(m[1], 10) : 0;
                   if (c !== lastTitleCount) {
@@ -391,6 +397,8 @@ pub fn run() {
                     sendBadge(c, false);
                   }
                 };
+                window.addEventListener("vitelglobal:clear-call-toasts", hideIncomingPopup);
+                window.addEventListener("vitelglobal:clear-active-call-notification", hideIncomingPopup);
                 window.__vgDispatchNotificationAction = function(payload) {
                   notifyActionCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
                 };
@@ -458,6 +466,8 @@ pub fn run() {
                 true
             })
             .build()?;
+
+            commands::desktop::prewarm_incoming_call_window(&app_handle);
 
             // Close-to-tray behavior: keep SIP/WebRTC/Chat alive in the background.
             let win_clone = main_window.clone();

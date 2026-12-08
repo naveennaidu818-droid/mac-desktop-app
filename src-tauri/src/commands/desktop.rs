@@ -192,6 +192,63 @@ pub fn bridge_ping<R: Runtime>(webview: Webview<R>, msg: String) -> Result<(), S
     Ok(())
 }
 
+/// Pre-creates the hidden `incoming-call` WebView window so it is already loaded
+/// and renders instantaneously without a white flash when a call arrives.
+pub fn prewarm_incoming_call_window<R: Runtime>(app: &AppHandle<R>) {
+    if app.get_webview_window("incoming-call").is_some() {
+        return;
+    }
+
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        "incoming-call",
+        WebviewUrl::App("incoming-call.html".into()),
+    )
+    .title("VitelGlobal Incoming Call")
+    .inner_size(380.0, 195.0)
+    .resizable(false)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .visible(false)
+    .focused(false)
+    .on_page_load(|_win, payload| {
+        log::info!(
+            "Incoming-call popup load {:?}: {}",
+            payload.event(),
+            payload.url()
+        );
+    });
+
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let pos = monitor.position();
+        let size = monitor.size();
+        let scale = monitor.scale_factor();
+        let origin_x = pos.x as f64 / scale;
+        let origin_y = pos.y as f64 / scale;
+        let logical_w = size.width as f64 / scale;
+        let logical_h = size.height as f64 / scale;
+        let x = origin_x + (logical_w - 400.0).max(20.0);
+        let y = origin_y + (logical_h - 255.0).max(20.0);
+        builder = builder.position(x, y);
+    }
+
+    match builder.build() {
+        Ok(win) => {
+            let win_clone = win.clone();
+            win.on_window_event(move |event| {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let _ = win_clone.hide();
+                }
+            });
+        }
+        Err(e) => {
+            log::error!("Failed to prewarm incoming call popup: {e}");
+        }
+    }
+}
+
 #[tauri::command]
 pub fn show_incoming_call_popup<R: Runtime>(
     webview: Webview<R>,
@@ -214,62 +271,27 @@ pub fn show_incoming_call_popup<R: Runtime>(
 
     let app_for_ui = app.clone();
     app.run_on_main_thread(move || {
-        if let Some(existing) = app_for_ui.get_webview_window("incoming-call") {
+        prewarm_incoming_call_window(&app_for_ui);
+        if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
             let js = format!(
                 "window.__VG_INCOMING_CALL__ = {init_payload}; window.__vgUpdateIncomingCall && window.__vgUpdateIncomingCall({init_payload});"
             );
-            let _ = existing.eval(&js);
-            let _ = existing.unminimize();
-            let _ = existing.show();
-            let _ = existing.set_always_on_top(true);
-            return;
-        }
-
-        let init_script = format!("window.__VG_INCOMING_CALL__ = {init_payload};");
-
-        let mut builder = WebviewWindowBuilder::new(
-            &app_for_ui,
-            "incoming-call",
-            WebviewUrl::App("incoming-call.html".into()),
-        )
-        .title("VitelGlobal Incoming Call")
-        .inner_size(380.0, 195.0)
-        .resizable(false)
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(true)
-        .focused(false)
-        .initialization_script(&init_script)
-        .on_page_load(|_win, payload| {
-            log::info!(
-                "Incoming-call popup load {:?}: {}",
-                payload.event(),
-                payload.url()
-            );
-        });
-
-        if let Ok(Some(monitor)) = app_for_ui.primary_monitor() {
-            let pos = monitor.position();
-            let size = monitor.size();
-            let scale = monitor.scale_factor();
-            let origin_x = pos.x as f64 / scale;
-            let origin_y = pos.y as f64 / scale;
-            let logical_w = size.width as f64 / scale;
-            let logical_h = size.height as f64 / scale;
-            let x = origin_x + (logical_w - 400.0).max(20.0);
-            let y = origin_y + (logical_h - 255.0).max(20.0);
-            builder = builder.position(x, y);
-        }
-
-        match builder.build() {
-            Ok(win) => {
-                let _ = win.show();
-                let _ = win.set_always_on_top(true);
+            let _ = win.eval(&js);
+            if let Ok(Some(monitor)) = app_for_ui.primary_monitor() {
+                let pos = monitor.position();
+                let size = monitor.size();
+                let scale = monitor.scale_factor();
+                let origin_x = pos.x as f64 / scale;
+                let origin_y = pos.y as f64 / scale;
+                let logical_w = size.width as f64 / scale;
+                let logical_h = size.height as f64 / scale;
+                let x = origin_x + (logical_w - 400.0).max(20.0);
+                let y = origin_y + (logical_h - 255.0).max(20.0);
+                let _ = win.set_position(tauri::LogicalPosition::new(x, y));
             }
-            Err(e) => {
-                log::error!("Failed to create incoming call popup: {e}");
-            }
+            let _ = win.unminimize();
+            let _ = win.show();
+            let _ = win.set_always_on_top(true);
         }
     })
     .map_err(|e| format!("Failed to schedule incoming call popup: {e}"))?;
@@ -283,12 +305,15 @@ pub fn hide_incoming_call_popup<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<(), String> {
     ensure_trusted_origin(&webview)?;
-    if let Some(win) = app.get_webview_window("incoming-call") {
-        let _ = win.close();
-    }
-    if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.request_user_attention(None);
-    }
+    let app_for_ui = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
+            let _ = win.hide();
+        }
+        if let Some(main_win) = app_for_ui.get_webview_window("main") {
+            let _ = main_win.request_user_attention(None);
+        }
+    });
     Ok(())
 }
 
@@ -302,14 +327,21 @@ pub fn respond_incoming_call<R: Runtime>(
     ensure_trusted_origin(&webview)?;
     log::info!("Incoming call popup action: {action}");
 
-    if let Some(win) = app.get_webview_window("incoming-call") {
-        let _ = win.close();
-    }
-    if action == "answer" {
-        crate::services::tray::show_main_window(&app);
-    }
+    let app_for_ui = app.clone();
+    let action_clone = action.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
+            let _ = win.hide();
+        }
+        if action_clone == "answer" {
+            crate::services::tray::show_main_window(&app_for_ui);
+        }
+        if let Some(main_win) = app_for_ui.get_webview_window("main") {
+            let _ = main_win.request_user_attention(None);
+        }
+    });
+
     if let Some(main_win) = app.get_webview_window("main") {
-        let _ = main_win.request_user_attention(None);
         let mut data_val: serde_json::Value =
             serde_json::from_str(&data_json).unwrap_or(serde_json::Value::Object(Default::default()));
         let is_video = data_val
