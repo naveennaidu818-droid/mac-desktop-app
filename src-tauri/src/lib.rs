@@ -755,7 +755,6 @@ fn install_windows_webview_permissions<R: tauri::Runtime>(window: &tauri::Webvie
                 )
             {
                 let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
-                let _ = args.SetHandled(true);
             }
             Ok(())
         }));
