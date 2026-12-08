@@ -118,6 +118,7 @@ pub fn run() {
 
             let nav_app = app_handle.clone();
             let popup_app = app_handle.clone();
+            let load_app = app_handle.clone();
 
             let main_window = WebviewWindowBuilder::new(
                 app,
@@ -159,7 +160,7 @@ pub fn run() {
                 var lastSentBadge = -1;
                 var sendBadge = function(count, _fromExplicitApi) {
                   var n = Math.max(0, Math.min(9999, Number(count) || 0));
-                  if (n !== 0 && n === lastSentBadge) return Promise.resolve();
+                  if (n === lastSentBadge) return Promise.resolve();
                   lastSentBadge = n;
                   return tauriInvoke("set_unread_badge", { count: n });
                 };
@@ -350,6 +351,16 @@ pub fn run() {
                   };
                   window.Notification = VgNotification;
 
+                  if (navigator.permissions && typeof navigator.permissions.query === "function") {
+                    var origPermQuery = navigator.permissions.query.bind(navigator.permissions);
+                    navigator.permissions.query = function(desc) {
+                      if (desc && desc.name === "notifications") {
+                        return Promise.resolve({ state: "granted", onchange: null });
+                      }
+                      return origPermQuery(desc);
+                    };
+                  }
+
                   if (typeof ServiceWorkerRegistration !== "undefined" && ServiceWorkerRegistration.prototype) {
                     var origSwShow = ServiceWorkerRegistration.prototype.showNotification;
                     ServiceWorkerRegistration.prototype.showNotification = function(title, options) {
@@ -418,6 +429,8 @@ pub fn run() {
                   if (titleEl && typeof MutationObserver !== "undefined") {
                     new MutationObserver(syncTitleBadge).observe(titleEl, { childList: true, characterData: true, subtree: true });
                   }
+                  setInterval(syncTitleBadge, 2000);
+                  window.addEventListener("focus", syncTitleBadge);
                 };
                 if (document.readyState === "loading") {
                   window.addEventListener("DOMContentLoaded", onReady);
@@ -426,8 +439,14 @@ pub fn run() {
                 }
               })();
             "#)
-            .on_page_load(|_window, payload| {
+            .on_page_load(move |_window, payload| {
                 log::info!("WebView page load {:?}: {}", payload.event(), payload.url());
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                    let app_ui = load_app.clone();
+                    let _ = load_app.run_on_main_thread(move || {
+                        commands::desktop::prewarm_incoming_call_window(&app_ui);
+                    });
+                }
             })
             .on_navigation(move |url| match classify_navigation(url) {
                 NavigationDecision::AllowInApp => true,
@@ -466,8 +485,6 @@ pub fn run() {
                 true
             })
             .build()?;
-
-            commands::desktop::prewarm_incoming_call_window(&app_handle);
 
             // Close-to-tray behavior: keep SIP/WebRTC/Chat alive in the background.
             let win_clone = main_window.clone();
