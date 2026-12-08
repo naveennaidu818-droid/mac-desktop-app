@@ -117,7 +117,9 @@ pub fn run() {
                     }
                 }
             }
-            services::menu::setup_app_menu(&app_handle)?;
+            if let Err(err) = services::menu::setup_app_menu(&app_handle) {
+                log::error!("Failed to initialize application menu bar: {err}");
+            }
             setup_tray(&app_handle)?;
             setup_global_shortcuts(&app_handle);
             setup_deep_links(&app_handle);

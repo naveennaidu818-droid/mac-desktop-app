@@ -102,7 +102,7 @@ pub fn setup_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let file_sub = {
         let file_open_logs = MenuItem::with_id(app, "menu_open_logs", "Open Logs", true, None::<&str>)?;
         let file_sep2 = PredefinedMenuItem::separator(app)?;
-        let file_exit = MenuItem::with_id(app, "menu_quit", "Exit", true, Some("Alt+F4"))?;
+        let file_exit = PredefinedMenuItem::quit(app, Some("Exit"))?;
 
         #[cfg(feature = "direct-distribution")]
         {
@@ -186,7 +186,7 @@ pub fn setup_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let view_reload = MenuItem::with_id(app, "menu_view_reload", "Reload", true, None::<&str>)?;
     let view_fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
     let view_sep = PredefinedMenuItem::separator(app)?;
-    let view_zoom_in = MenuItem::with_id(app, "menu_zoom_in", "Zoom In", true, Some("CmdOrCtrl+="))?;
+    let view_zoom_in = MenuItem::with_id(app, "menu_zoom_in", "Zoom In", true, Some("CmdOrCtrl+Equal"))?;
     let view_zoom_out = MenuItem::with_id(app, "menu_zoom_out", "Zoom Out", true, Some("CmdOrCtrl+-"))?;
     let view_zoom_reset = MenuItem::with_id(app, "menu_zoom_reset", "Reset Zoom", true, Some("CmdOrCtrl+0"))?;
     let view_sub = Submenu::with_items(
