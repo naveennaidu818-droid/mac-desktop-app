@@ -42,8 +42,8 @@ jobs:
       - name: Run Rust unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Build Tauri Windows installers (NSIS + MSI)
-        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis,msi
+      - name: Build Tauri Windows installer (NSIS EXE only)
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
 
       - name: Collect Windows installers into dist/windows
         shell: pwsh

@@ -167,7 +167,7 @@ pub fn run() {
                     hasExplicitBadge = true;
                   }
                   if (n !== 0 && n === lastSentBadge) return Promise.resolve();
-                  if (n === 0 && lastSentBadge === 0 && !fromExplicitApi) return Promise.resolve();
+                  if (n === 0 && !fromExplicitApi && lastSentBadge === 0) return Promise.resolve();
                   lastSentBadge = n;
                   return tauriInvoke("set_unread_badge", { count: n }).catch(function() {});
                 };
@@ -253,10 +253,17 @@ pub fn run() {
                       } else if (isCallEndedType(o.type, o.data)) {
                         hideIncomingPopup();
                       }
-                      return sendNotify(title, body, payload).then(
-                        function() { return true; },
-                        function() { return isCall; }
-                      );
+                      var isMac = /Mac|Macintosh/i.test(navigator.userAgent || "");
+                      if (isMac) {
+                        return sendNotify(title, body, payload).then(
+                          function() { return true; },
+                          function() { return false; }
+                        );
+                      }
+                      // On Windows, let notificationPlatformBridge proceed to WebView2's native
+                      // ServiceWorker / Browser Notification API so Windows Action Center toasts
+                      // and Answer/Decline/Open action buttons render cleanly without silent drops.
+                      return Promise.resolve(false);
                     },
                     flashFrame: function(flag) {
                       return tauriInvoke("flash_window", { flash: !!flag }).catch(function(){});
@@ -337,24 +344,46 @@ pub fn run() {
                       hideIncomingPopup();
                     }
                     var self = this;
-                    sendNotify(this.title, this.body, notifPayload).catch(function() {
-                      if (NativeNotification && NativeNotification.permission === "granted") {
-                        try {
-                          var n = new NativeNotification(title, options);
-                          n.onclick = function(ev) {
-                            tauriInvoke("focus_window", {}).catch(function(){});
-                            if (window.__vgDispatchNotificationClick) {
-                              window.__vgDispatchNotificationClick(notifPayload);
-                            }
-                            if (typeof self.onclick === "function") self.onclick(ev);
-                          };
-                          n.onclose = function(ev) {
-                            if (typeof self.onclose === "function") self.onclose(ev);
-                          };
-                          self._native = n;
-                        } catch (_) {}
+                    var isMac = /Mac|Macintosh/i.test(navigator.userAgent || "");
+                    if (isMac) {
+                      sendNotify(this.title, this.body, notifPayload).catch(function() {
+                        if (NativeNotification && NativeNotification.permission === "granted") {
+                          try {
+                            var n = new NativeNotification(title, options);
+                            n.onclick = function(ev) {
+                              tauriInvoke("focus_window", {}).catch(function(){});
+                              if (window.__vgDispatchNotificationClick) {
+                                window.__vgDispatchNotificationClick(notifPayload);
+                              }
+                              if (typeof self.onclick === "function") self.onclick(ev);
+                            };
+                            n.onclose = function(ev) {
+                              if (typeof self.onclose === "function") self.onclose(ev);
+                            };
+                            self._native = n;
+                          } catch (_) {}
+                        }
+                      });
+                    } else if (NativeNotification) {
+                      try {
+                        var nWin = new NativeNotification(title, options);
+                        nWin.onclick = function(ev) {
+                          tauriInvoke("focus_window", {}).catch(function(){});
+                          if (window.__vgDispatchNotificationClick) {
+                            window.__vgDispatchNotificationClick(notifPayload);
+                          }
+                          if (typeof self.onclick === "function") self.onclick(ev);
+                        };
+                        nWin.onclose = function(ev) {
+                          if (typeof self.onclose === "function") self.onclose(ev);
+                        };
+                        this._native = nWin;
+                      } catch (_) {
+                        sendNotify(this.title, this.body, notifPayload).catch(function(){});
                       }
-                    });
+                    } else {
+                      sendNotify(this.title, this.body, notifPayload).catch(function(){});
+                    }
                   };
                   VgNotification.prototype.close = function() {
                     if (this._native && typeof this._native.close === "function") {
@@ -393,16 +422,20 @@ pub fn run() {
                       var t = String(title || "VitelGlobal Desktop");
                       var b = String(opts.body || "");
                       var isCall = isIncomingCallType(opts.type || opts.tag, t, opts.data);
-                      sendNotify(t, b, {
-                        type: opts.type || opts.tag || (isCall ? "incoming-call" : null),
-                        screen: opts.data && opts.data.screen ? opts.data.screen : null,
-                        data: opts.data || {}
-                      }).catch(function(){});
                       if (isCall) {
                         showIncomingPopup(t, b, opts.data || {});
                       } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                         hideIncomingPopup();
                       }
+                      var isMac = /Mac|Macintosh/i.test(navigator.userAgent || "");
+                      if (!isMac && typeof origSwShow === "function") {
+                        try { return origSwShow.apply(this, arguments); } catch (_) {}
+                      }
+                      return sendNotify(t, b, {
+                        type: opts.type || opts.tag || (isCall ? "incoming-call" : null),
+                        screen: opts.data && opts.data.screen ? opts.data.screen : null,
+                        data: opts.data || {}
+                      }).catch(function(){});
                       if (typeof origSwShow === "function") {
                         try { return origSwShow.apply(this, arguments); } catch (_) {}
                       }
