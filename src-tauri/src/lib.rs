@@ -246,18 +246,17 @@ pub fn run() {
                 };
                 var ringtoneAudios = [];
                 try {
-                  var OrigAudio = window.Audio;
-                  if (typeof OrigAudio === "function") {
-                    var WrappedAudio = function(src) {
-                      var inst = src !== undefined ? new OrigAudio(src) : new OrigAudio();
-                      var s = String(src || "").toLowerCase();
-                      if (s.indexOf("ringtone") !== -1) {
-                        ringtoneAudios.push(inst);
-                      }
-                      return inst;
+                  if (typeof HTMLMediaElement !== "undefined" && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.play === "function") {
+                    var origMediaPlay = HTMLMediaElement.prototype.play;
+                    HTMLMediaElement.prototype.play = function() {
+                      try {
+                        var s = String(this.currentSrc || this.src || "").toLowerCase();
+                        if ((s.indexOf("ringtone") !== -1 || this.loop) && ringtoneAudios.indexOf(this) === -1) {
+                          ringtoneAudios.push(this);
+                        }
+                      } catch (_) {}
+                      return origMediaPlay.apply(this, arguments);
                     };
-                    WrappedAudio.prototype = OrigAudio.prototype;
-                    window.Audio = WrappedAudio;
                   }
                 } catch (_) {}
                 window.__vgStopRingtones = function() {
@@ -627,13 +626,15 @@ pub fn run() {
                   if (window.__vgStopRingtones) window.__vgStopRingtones();
                 });
                 // WebKit/WKWebView on macOS requires dragenter preventDefault() for Finder file drops.
-                document.addEventListener("dragenter", function(e) {
-                  try {
-                    if (e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") !== -1) {
-                      e.preventDefault();
-                    }
-                  } catch (_) {}
-                }, false);
+                try {
+                  window.addEventListener("dragenter", function(e) {
+                    try {
+                      if (e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") !== -1) {
+                        e.preventDefault();
+                      }
+                    } catch (_) {}
+                  }, false);
+                } catch (_) {}
                 window.__vgDispatchNotificationAction = function(payload) {
                   if (notifyActionCbs.length > 0) {
                     notifyActionCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
