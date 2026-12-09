@@ -141,6 +141,7 @@ pub fn run() {
             .min_inner_size(900.0, 620.0)
             .resizable(true)
             .center()
+            .disable_drag_drop_handler()
             .background_color(Color(246, 248, 255, 255))
             .additional_browser_args(
                 "--autoplay-policy=no-user-gesture-required \
