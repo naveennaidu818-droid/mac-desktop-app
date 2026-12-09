@@ -218,8 +218,7 @@ mod macos_un {
 }
 
 #[cfg(target_os = "macos")]
-static APP_NAP_TOKEN: std::sync::OnceLock<objc2::rc::Retained<objc2_foundation::NSObject>> =
-    std::sync::OnceLock::new();
+static APP_NAP_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(target_os = "macos")]
 pub fn prevent_macos_app_nap() {
@@ -227,8 +226,9 @@ pub fn prevent_macos_app_nap() {
     use objc2::rc::Retained;
     use objc2::runtime::AnyClass;
     use objc2_foundation::{NSObject, NSString};
+    use std::sync::atomic::Ordering;
 
-    if APP_NAP_TOKEN.get().is_some() {
+    if APP_NAP_DISABLED.swap(true, Ordering::SeqCst) {
         return;
     }
     unsafe {
@@ -249,7 +249,8 @@ pub fn prevent_macos_app_nap() {
             reason: &*reason
         ];
         if let Some(tok) = token {
-            let _ = APP_NAP_TOKEN.set(tok);
+            // Keep the activity token retained for the entire process lifetime.
+            std::mem::forget(tok);
             log::info!("macOS App Nap disabled for background SIP/WebRTC signaling");
         }
     }
