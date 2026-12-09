@@ -350,6 +350,9 @@ pub fn hide_incoming_call_popup<R: Runtime>(
         }
         if let Some(main_win) = app_for_ui.get_webview_window("main") {
             let _ = main_win.request_user_attention(None);
+            let _ = main_win.eval(
+                "window.__vgStopRingtones && window.__vgStopRingtones(); window.dispatchEvent(new CustomEvent('vitelglobal:silence-incoming-call', { detail: {} }));",
+            );
         }
     });
     Ok(())
@@ -379,6 +382,9 @@ pub fn respond_incoming_call<R: Runtime>(
         }
         if let Some(main_win) = app_for_ui.get_webview_window("main") {
             let _ = main_win.request_user_attention(None);
+            let _ = main_win.eval(
+                "window.__vgStopRingtones && window.__vgStopRingtones(); window.dispatchEvent(new CustomEvent('vitelglobal:silence-incoming-call', { detail: {} }));",
+            );
         }
     });
 

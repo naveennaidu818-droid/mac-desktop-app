@@ -97,6 +97,7 @@ pub fn run() {
             let app_handle = app.handle().clone();
 
             services::notifications::ensure_windows_aumid();
+            services::notifications::prevent_macos_app_nap();
             services::notifications::setup_macos_notifications(&app_handle);
             if let Err(err) = services::menu::setup_app_menu(&app_handle) {
                 log::error!("Failed to initialize application menu bar: {err}");
@@ -243,6 +244,31 @@ pub fn run() {
                     t.indexOf("missed-call") === 0 || dt === "missed-call" || dt === "call-ended"
                   );
                 };
+                var ringtoneAudios = [];
+                try {
+                  var OrigAudio = window.Audio;
+                  if (typeof OrigAudio === "function") {
+                    var WrappedAudio = function(src) {
+                      var inst = src !== undefined ? new OrigAudio(src) : new OrigAudio();
+                      var s = String(src || "").toLowerCase();
+                      if (s.indexOf("ringtone") !== -1) {
+                        ringtoneAudios.push(inst);
+                      }
+                      return inst;
+                    };
+                    WrappedAudio.prototype = OrigAudio.prototype;
+                    window.Audio = WrappedAudio;
+                  }
+                } catch (_) {}
+                window.__vgStopRingtones = function() {
+                  ringtoneAudios.forEach(function(a) {
+                    try {
+                      a.pause();
+                      a.currentTime = 0;
+                    } catch (_) {}
+                  });
+                };
+
                 var showIncomingPopup = function(title, body, dataObj) {
                   tauriInvoke("flash_window", { flash: true }).catch(function(){});
                   tauriInvoke("show_incoming_call_popup", {
@@ -252,6 +278,7 @@ pub fn run() {
                   }).catch(function(){});
                 };
                 var hideIncomingPopup = function() {
+                  if (window.__vgStopRingtones) window.__vgStopRingtones();
                   tauriInvoke("hide_incoming_call_popup").catch(function(){});
                   tauriInvoke("flash_window", { flash: false }).catch(function(){});
                 };
@@ -590,6 +617,23 @@ pub fn run() {
                 };
                 window.addEventListener("vitelglobal:clear-call-toasts", hideIncomingPopup);
                 window.addEventListener("vitelglobal:clear-active-call-notification", hideIncomingPopup);
+                window.addEventListener("vitelglobal:silence-incoming-call", function() {
+                  if (window.__vgStopRingtones) window.__vgStopRingtones();
+                });
+                window.addEventListener("vitelglobal:reject-incoming-call", function() {
+                  if (window.__vgStopRingtones) window.__vgStopRingtones();
+                });
+                window.addEventListener("vitelglobal:answer-incoming-call", function() {
+                  if (window.__vgStopRingtones) window.__vgStopRingtones();
+                });
+                // WebKit/WKWebView on macOS requires dragenter preventDefault() for Finder file drops.
+                document.addEventListener("dragenter", function(e) {
+                  try {
+                    if (e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") !== -1) {
+                      e.preventDefault();
+                    }
+                  } catch (_) {}
+                }, false);
                 window.__vgDispatchNotificationAction = function(payload) {
                   if (notifyActionCbs.length > 0) {
                     notifyActionCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
