@@ -131,6 +131,11 @@ pub fn run() {
 
             let nav_app = app_handle.clone();
             let popup_app = app_handle.clone();
+            let loop_guard = std::sync::Arc::new(std::sync::Mutex::new((
+                std::time::Instant::now(),
+                0u32,
+                false,
+            )));
 
             let main_window = WebviewWindowBuilder::new(
                 app,
@@ -344,6 +349,34 @@ pub fn run() {
                       return tauriInvoke("focus_window", {}).catch(function(){});
                     },
                     reload: function() {
+                      try {
+                        var now = Date.now();
+                        var raw = sessionStorage.getItem("__vg_reload_guard") || "";
+                        var parts = raw ? raw.split(",") : [];
+                        var ts = Number(parts[0]) || 0;
+                        var cnt = Number(parts[1]) || 0;
+                        if (now - ts < 15000) {
+                          cnt += 1;
+                        } else {
+                          ts = now;
+                          cnt = 1;
+                        }
+                        sessionStorage.setItem("__vg_reload_guard", ts + "," + cnt);
+                        if (cnt >= 3) {
+                          console.warn("[VitelGlobalBridge] Reload loop suppressed");
+                          if ("serviceWorker" in navigator && navigator.serviceWorker.getRegistrations) {
+                            navigator.serviceWorker.getRegistrations().then(function(regs) {
+                              regs.forEach(function(r) { r.unregister().catch(function(){}); });
+                            }).catch(function(){});
+                          }
+                          if ("caches" in window && caches.keys) {
+                            caches.keys().then(function(keys) {
+                              keys.forEach(function(k) { caches.delete(k).catch(function(){}); });
+                            }).catch(function(){});
+                          }
+                          return;
+                        }
+                      } catch (_) {}
                       window.location.reload();
                     },
                     setCallActive: function(active) {
@@ -673,8 +706,26 @@ pub fn run() {
                 }
               })();
             "#)
-            .on_page_load(move |_window, payload| {
+            .on_page_load(move |window, payload| {
                 log::info!("WebView page load {:?}: {}", payload.event(), payload.url());
+                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
+                    && payload.url().as_str().starts_with("https://")
+                {
+                    if let Ok(mut guard) = loop_guard.lock() {
+                        let elapsed = guard.0.elapsed();
+                        if elapsed > std::time::Duration::from_secs(6) {
+                            guard.0 = std::time::Instant::now();
+                            guard.1 = 1;
+                        } else {
+                            guard.1 += 1;
+                            if guard.1 >= 4 && !guard.2 {
+                                guard.2 = true;
+                                log::warn!("Detected rapid WebView reload loop on {}; clearing browsing cache", payload.url());
+                                let _ = window.clear_all_browsing_data();
+                            }
+                        }
+                    }
+                }
             })
             .on_navigation(move |url| match classify_navigation(url) {
                 NavigationDecision::AllowInApp => true,
