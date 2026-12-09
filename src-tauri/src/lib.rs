@@ -706,8 +706,9 @@ pub fn run() {
                 window.addEventListener("error", function(ev) {
                   if (diagCount < 3) {
                     diagCount += 1;
+                    var errStack = ev && ev.error && ev.error.stack ? " | stack=" + String(ev.error.stack).replace(/\s+/g, " ").slice(0, 350) : "";
                     tauriInvoke("bridge_ping", {
-                      msg: "JS error: " + String(ev && ev.message || "unknown") + " @ " + String(ev && ev.filename || "") + ":" + String(ev && ev.lineno || 0)
+                      msg: "JS error: " + String(ev && ev.message || "unknown") + " @ " + String(ev && ev.filename || "") + ":" + String(ev && ev.lineno || 0) + errStack
                     }).catch(function(){});
                   }
                 });
@@ -715,8 +716,9 @@ pub fn run() {
                   if (diagCount < 3) {
                     diagCount += 1;
                     var reason = ev && ev.reason;
+                    var rStack = reason && reason.stack ? " | stack=" + String(reason.stack).replace(/\s+/g, " ").slice(0, 350) : "";
                     tauriInvoke("bridge_ping", {
-                      msg: "UnhandledRejection: " + String((reason && reason.message) || reason || "unknown")
+                      msg: "UnhandledRejection: " + String((reason && reason.message) || reason || "unknown") + rStack
                     }).catch(function(){});
                   }
                 });
@@ -733,13 +735,15 @@ pub fn run() {
                     if let Ok(mut guard) = loop_guard.lock() {
                         match payload.event() {
                             tauri::webview::PageLoadEvent::Finished => {
-                                guard.0 = std::time::Instant::now();
-                                guard.1 = 0;
-                                guard.3 = true;
+                                if guard.1 < 3 || guard.0.elapsed() > std::time::Duration::from_secs(20) {
+                                    guard.0 = std::time::Instant::now();
+                                    guard.1 = 0;
+                                    guard.3 = true;
+                                }
                             }
                             tauri::webview::PageLoadEvent::Started => {
                                 let elapsed = guard.0.elapsed();
-                                if elapsed > std::time::Duration::from_secs(8) {
+                                if elapsed > std::time::Duration::from_secs(20) {
                                     guard.0 = std::time::Instant::now();
                                     guard.1 = 1;
                                     guard.3 = false;
@@ -760,9 +764,8 @@ pub fn run() {
                 NavigationDecision::AllowInApp => {
                     if url.as_str().starts_with("https://") {
                         if let Ok(guard) = nav_loop_guard.lock() {
-                            if !guard.3
-                                && guard.1 >= 4
-                                && guard.0.elapsed() <= std::time::Duration::from_secs(8)
+                            if guard.1 >= 4
+                                && guard.0.elapsed() <= std::time::Duration::from_secs(20)
                             {
                                 log::warn!(
                                     "Blocking rapid WebView reload loop navigation to {url} (count={})",
