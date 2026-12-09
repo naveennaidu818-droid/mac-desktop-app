@@ -131,11 +131,14 @@ pub fn run() {
 
             let nav_app = app_handle.clone();
             let popup_app = app_handle.clone();
+            // (window_start, rapid_start_count, cleared_cache_once, saw_finished)
             let loop_guard = std::sync::Arc::new(std::sync::Mutex::new((
                 std::time::Instant::now(),
                 0u32,
                 false,
+                false,
             )));
+            let nav_loop_guard = loop_guard.clone();
 
             let main_window = WebviewWindowBuilder::new(
                 app,
@@ -699,6 +702,24 @@ pub fn run() {
                   setInterval(syncTitleBadge, 2000);
                   window.addEventListener("focus", syncTitleBadge);
                 };
+                var diagCount = 0;
+                window.addEventListener("error", function(ev) {
+                  if (diagCount < 3) {
+                    diagCount += 1;
+                    tauriInvoke("bridge_ping", {
+                      msg: "JS error: " + String(ev && ev.message || "unknown") + " @ " + String(ev && ev.filename || "") + ":" + String(ev && ev.lineno || 0)
+                    }).catch(function(){});
+                  }
+                });
+                window.addEventListener("unhandledrejection", function(ev) {
+                  if (diagCount < 3) {
+                    diagCount += 1;
+                    var reason = ev && ev.reason;
+                    tauriInvoke("bridge_ping", {
+                      msg: "UnhandledRejection: " + String((reason && reason.message) || reason || "unknown")
+                    }).catch(function(){});
+                  }
+                });
                 if (document.readyState === "loading") {
                   window.addEventListener("DOMContentLoaded", onReady);
                 } else {
@@ -708,27 +729,51 @@ pub fn run() {
             "#)
             .on_page_load(move |window, payload| {
                 log::info!("WebView page load {:?}: {}", payload.event(), payload.url());
-                if matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
-                    && payload.url().as_str().starts_with("https://")
-                {
+                if payload.url().as_str().starts_with("https://") {
                     if let Ok(mut guard) = loop_guard.lock() {
-                        let elapsed = guard.0.elapsed();
-                        if elapsed > std::time::Duration::from_secs(6) {
-                            guard.0 = std::time::Instant::now();
-                            guard.1 = 1;
-                        } else {
-                            guard.1 += 1;
-                            if guard.1 >= 4 && !guard.2 {
-                                guard.2 = true;
-                                log::warn!("Detected rapid WebView reload loop on {}; clearing browsing cache", payload.url());
-                                let _ = window.clear_all_browsing_data();
+                        match payload.event() {
+                            tauri::webview::PageLoadEvent::Finished => {
+                                guard.0 = std::time::Instant::now();
+                                guard.1 = 0;
+                                guard.3 = true;
+                            }
+                            tauri::webview::PageLoadEvent::Started => {
+                                let elapsed = guard.0.elapsed();
+                                if elapsed > std::time::Duration::from_secs(8) {
+                                    guard.0 = std::time::Instant::now();
+                                    guard.1 = 1;
+                                    guard.3 = false;
+                                } else {
+                                    guard.1 += 1;
+                                    if guard.1 >= 4 && !guard.2 {
+                                        guard.2 = true;
+                                        log::warn!("Detected rapid WebView reload loop on {}; clearing browsing cache", payload.url());
+                                        let _ = window.clear_all_browsing_data();
+                                    }
+                                }
                             }
                         }
                     }
                 }
             })
             .on_navigation(move |url| match classify_navigation(url) {
-                NavigationDecision::AllowInApp => true,
+                NavigationDecision::AllowInApp => {
+                    if url.as_str().starts_with("https://") {
+                        if let Ok(guard) = nav_loop_guard.lock() {
+                            if !guard.3
+                                && guard.1 >= 4
+                                && guard.0.elapsed() <= std::time::Duration::from_secs(8)
+                            {
+                                log::warn!(
+                                    "Blocking rapid WebView reload loop navigation to {url} (count={})",
+                                    guard.1
+                                );
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                }
                 NavigationDecision::OpenExternalBrowser => {
                     log::info!("Opening external URL in system browser: {url}");
                     let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
