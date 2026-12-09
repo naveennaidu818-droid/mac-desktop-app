@@ -239,9 +239,9 @@ pub fn prevent_macos_app_nap() {
         let Some(proc_info) = proc_info else {
             return;
         };
-        // NSActivityUserInitiatedAllowingIdleSystemSleep (0x00FFFFFF) disables App Nap
+        // NSActivityUserInitiatedAllowingIdleSystemSleep (0x00EFFFFF) disables App Nap
         // so SIP/WebRTC WebSocket keep-alives and incoming call signaling stay responsive.
-        let options: u64 = 0x00FF_FFFF;
+        let options: u64 = 0x00EF_FFFF;
         let reason = NSString::from_str("Keep SIP/WebRTC call signaling and notifications active");
         let token: Option<Retained<NSObject>> = msg_send![
             &*proc_info,

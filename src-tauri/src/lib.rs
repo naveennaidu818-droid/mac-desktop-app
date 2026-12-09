@@ -244,28 +244,15 @@ pub fn run() {
                     t.indexOf("missed-call") === 0 || dt === "missed-call" || dt === "call-ended"
                   );
                 };
-                var ringtoneAudios = [];
-                try {
-                  if (typeof HTMLMediaElement !== "undefined" && HTMLMediaElement.prototype && typeof HTMLMediaElement.prototype.play === "function") {
-                    var origMediaPlay = HTMLMediaElement.prototype.play;
-                    HTMLMediaElement.prototype.play = function() {
-                      try {
-                        var s = String(this.currentSrc || this.src || "").toLowerCase();
-                        if ((s.indexOf("ringtone") !== -1 || this.loop) && ringtoneAudios.indexOf(this) === -1) {
-                          ringtoneAudios.push(this);
-                        }
-                      } catch (_) {}
-                      return origMediaPlay.apply(this, arguments);
-                    };
-                  }
-                } catch (_) {}
                 window.__vgStopRingtones = function() {
-                  ringtoneAudios.forEach(function(a) {
-                    try {
-                      a.pause();
-                      a.currentTime = 0;
-                    } catch (_) {}
-                  });
+                  try {
+                    document.querySelectorAll("audio").forEach(function(a) {
+                      if (!a.srcObject && (a.loop || String(a.currentSrc || a.src || "").toLowerCase().indexOf("ringtone") !== -1)) {
+                        a.pause();
+                        a.currentTime = 0;
+                      }
+                    });
+                  } catch (_) {}
                 };
 
                 var showIncomingPopup = function(title, body, dataObj) {
