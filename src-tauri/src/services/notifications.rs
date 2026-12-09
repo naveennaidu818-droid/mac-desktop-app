@@ -218,48 +218,6 @@ mod macos_un {
 }
 
 #[cfg(target_os = "macos")]
-static APP_NAP_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(target_os = "macos")]
-pub fn prevent_macos_app_nap() {
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyClass;
-    use objc2_foundation::{NSObject, NSString};
-    use std::sync::atomic::Ordering;
-
-    if APP_NAP_DISABLED.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    unsafe {
-        let Some(proc_cls) = AnyClass::get(c"NSProcessInfo") else {
-            return;
-        };
-        let proc_info: Option<Retained<NSObject>> = msg_send![proc_cls, processInfo];
-        let Some(proc_info) = proc_info else {
-            return;
-        };
-        // NSActivityUserInitiatedAllowingIdleSystemSleep (0x00EFFFFF) disables App Nap
-        // so SIP/WebRTC WebSocket keep-alives and incoming call signaling stay responsive.
-        let options: u64 = 0x00EF_FFFF;
-        let reason = NSString::from_str("Keep SIP/WebRTC call signaling and notifications active");
-        let token: Option<Retained<NSObject>> = msg_send![
-            &*proc_info,
-            beginActivityWithOptions: options,
-            reason: &*reason
-        ];
-        if let Some(tok) = token {
-            // Keep the activity token retained for the entire process lifetime.
-            std::mem::forget(tok);
-            log::info!("macOS App Nap disabled for background SIP/WebRTC signaling");
-        }
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn prevent_macos_app_nap() {}
-
-#[cfg(target_os = "macos")]
 pub fn setup_macos_notifications(app: &tauri::AppHandle) {
     macos_un::setup(app);
 }

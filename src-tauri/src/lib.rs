@@ -97,7 +97,6 @@ pub fn run() {
             let app_handle = app.handle().clone();
 
             services::notifications::ensure_windows_aumid();
-            services::notifications::prevent_macos_app_nap();
             services::notifications::setup_macos_notifications(&app_handle);
             if let Err(err) = services::menu::setup_app_menu(&app_handle) {
                 log::error!("Failed to initialize application menu bar: {err}");
@@ -131,14 +130,6 @@ pub fn run() {
 
             let nav_app = app_handle.clone();
             let popup_app = app_handle.clone();
-            // (window_start, rapid_start_count, cleared_cache_once, saw_finished)
-            let loop_guard = std::sync::Arc::new(std::sync::Mutex::new((
-                std::time::Instant::now(),
-                0u32,
-                false,
-                false,
-            )));
-            let nav_loop_guard = loop_guard.clone();
 
             let main_window = WebviewWindowBuilder::new(
                 app,
@@ -252,17 +243,6 @@ pub fn run() {
                     t.indexOf("missed-call") === 0 || dt === "missed-call" || dt === "call-ended"
                   );
                 };
-                window.__vgStopRingtones = function() {
-                  try {
-                    document.querySelectorAll("audio").forEach(function(a) {
-                      if (!a.srcObject && (a.loop || String(a.currentSrc || a.src || "").toLowerCase().indexOf("ringtone") !== -1)) {
-                        a.pause();
-                        a.currentTime = 0;
-                      }
-                    });
-                  } catch (_) {}
-                };
-
                 var showIncomingPopup = function(title, body, dataObj) {
                   tauriInvoke("flash_window", { flash: true }).catch(function(){});
                   tauriInvoke("show_incoming_call_popup", {
@@ -272,7 +252,6 @@ pub fn run() {
                   }).catch(function(){});
                 };
                 var hideIncomingPopup = function() {
-                  if (window.__vgStopRingtones) window.__vgStopRingtones();
                   tauriInvoke("hide_incoming_call_popup").catch(function(){});
                   tauriInvoke("flash_window", { flash: false }).catch(function(){});
                 };
@@ -352,34 +331,6 @@ pub fn run() {
                       return tauriInvoke("focus_window", {}).catch(function(){});
                     },
                     reload: function() {
-                      try {
-                        var now = Date.now();
-                        var raw = sessionStorage.getItem("__vg_reload_guard") || "";
-                        var parts = raw ? raw.split(",") : [];
-                        var ts = Number(parts[0]) || 0;
-                        var cnt = Number(parts[1]) || 0;
-                        if (now - ts < 15000) {
-                          cnt += 1;
-                        } else {
-                          ts = now;
-                          cnt = 1;
-                        }
-                        sessionStorage.setItem("__vg_reload_guard", ts + "," + cnt);
-                        if (cnt >= 3) {
-                          console.warn("[VitelGlobalBridge] Reload loop suppressed");
-                          if ("serviceWorker" in navigator && navigator.serviceWorker.getRegistrations) {
-                            navigator.serviceWorker.getRegistrations().then(function(regs) {
-                              regs.forEach(function(r) { r.unregister().catch(function(){}); });
-                            }).catch(function(){});
-                          }
-                          if ("caches" in window && caches.keys) {
-                            caches.keys().then(function(keys) {
-                              keys.forEach(function(k) { caches.delete(k).catch(function(){}); });
-                            }).catch(function(){});
-                          }
-                          return;
-                        }
-                      } catch (_) {}
                       window.location.reload();
                     },
                     setCallActive: function(active) {
@@ -639,25 +590,6 @@ pub fn run() {
                 };
                 window.addEventListener("vitelglobal:clear-call-toasts", hideIncomingPopup);
                 window.addEventListener("vitelglobal:clear-active-call-notification", hideIncomingPopup);
-                window.addEventListener("vitelglobal:silence-incoming-call", function() {
-                  if (window.__vgStopRingtones) window.__vgStopRingtones();
-                });
-                window.addEventListener("vitelglobal:reject-incoming-call", function() {
-                  if (window.__vgStopRingtones) window.__vgStopRingtones();
-                });
-                window.addEventListener("vitelglobal:answer-incoming-call", function() {
-                  if (window.__vgStopRingtones) window.__vgStopRingtones();
-                });
-                // WebKit/WKWebView on macOS requires dragenter preventDefault() for Finder file drops.
-                try {
-                  window.addEventListener("dragenter", function(e) {
-                    try {
-                      if (e.dataTransfer && e.dataTransfer.types && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") !== -1) {
-                        e.preventDefault();
-                      }
-                    } catch (_) {}
-                  }, false);
-                } catch (_) {}
                 window.__vgDispatchNotificationAction = function(payload) {
                   if (notifyActionCbs.length > 0) {
                     notifyActionCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
@@ -702,26 +634,6 @@ pub fn run() {
                   setInterval(syncTitleBadge, 2000);
                   window.addEventListener("focus", syncTitleBadge);
                 };
-                var diagCount = 0;
-                window.addEventListener("error", function(ev) {
-                  if (diagCount < 3) {
-                    diagCount += 1;
-                    var errStack = ev && ev.error && ev.error.stack ? " | stack=" + String(ev.error.stack).replace(/\s+/g, " ").slice(0, 350) : "";
-                    tauriInvoke("bridge_ping", {
-                      msg: "JS error: " + String(ev && ev.message || "unknown") + " @ " + String(ev && ev.filename || "") + ":" + String(ev && ev.lineno || 0) + errStack
-                    }).catch(function(){});
-                  }
-                });
-                window.addEventListener("unhandledrejection", function(ev) {
-                  if (diagCount < 3) {
-                    diagCount += 1;
-                    var reason = ev && ev.reason;
-                    var rStack = reason && reason.stack ? " | stack=" + String(reason.stack).replace(/\s+/g, " ").slice(0, 350) : "";
-                    tauriInvoke("bridge_ping", {
-                      msg: "UnhandledRejection: " + String((reason && reason.message) || reason || "unknown") + rStack
-                    }).catch(function(){});
-                  }
-                });
                 if (document.readyState === "loading") {
                   window.addEventListener("DOMContentLoaded", onReady);
                 } else {
@@ -729,54 +641,11 @@ pub fn run() {
                 }
               })();
             "#)
-            .on_page_load(move |window, payload| {
+            .on_page_load(move |_window, payload| {
                 log::info!("WebView page load {:?}: {}", payload.event(), payload.url());
-                if payload.url().as_str().starts_with("https://") {
-                    if let Ok(mut guard) = loop_guard.lock() {
-                        match payload.event() {
-                            tauri::webview::PageLoadEvent::Finished => {
-                                if guard.1 < 3 || guard.0.elapsed() > std::time::Duration::from_secs(20) {
-                                    guard.0 = std::time::Instant::now();
-                                    guard.1 = 0;
-                                    guard.3 = true;
-                                }
-                            }
-                            tauri::webview::PageLoadEvent::Started => {
-                                let elapsed = guard.0.elapsed();
-                                if elapsed > std::time::Duration::from_secs(20) {
-                                    guard.0 = std::time::Instant::now();
-                                    guard.1 = 1;
-                                    guard.3 = false;
-                                } else {
-                                    guard.1 += 1;
-                                    if guard.1 >= 4 && !guard.2 {
-                                        guard.2 = true;
-                                        log::warn!("Detected rapid WebView reload loop on {}; clearing browsing cache", payload.url());
-                                        let _ = window.clear_all_browsing_data();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
             })
             .on_navigation(move |url| match classify_navigation(url) {
-                NavigationDecision::AllowInApp => {
-                    if url.as_str().starts_with("https://") {
-                        if let Ok(guard) = nav_loop_guard.lock() {
-                            if guard.1 >= 4
-                                && guard.0.elapsed() <= std::time::Duration::from_secs(20)
-                            {
-                                log::warn!(
-                                    "Blocking rapid WebView reload loop navigation to {url} (count={})",
-                                    guard.1
-                                );
-                                return false;
-                            }
-                        }
-                    }
-                    true
-                }
+                NavigationDecision::AllowInApp => true,
                 NavigationDecision::OpenExternalBrowser => {
                     log::info!("Opening external URL in system browser: {url}");
                     let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
