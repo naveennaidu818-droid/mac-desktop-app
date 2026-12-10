@@ -40,7 +40,9 @@ jobs:
         run: npm ci
 
       - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: |
+          node --test scripts/sms-notification.test.cjs
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build Tauri Windows installer (NSIS EXE only)
         run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis

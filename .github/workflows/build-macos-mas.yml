@@ -243,7 +243,9 @@ jobs:
         run: npm ci
 
       - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: |
+          node --test scripts/sms-notification.test.cjs
+          cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build Universal Direct .app & .dmg
         env:

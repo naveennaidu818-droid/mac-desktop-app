@@ -1,9 +1,149 @@
+use serde_json::{json, Value};
+use std::{collections::VecDeque, sync::Mutex};
+use tauri::{AppHandle, Manager, Runtime};
+use url::Url;
+
+#[derive(Default)]
+pub struct NotificationClicks(pub Mutex<VecDeque<Value>>);
+
+pub fn open_notification<R: Runtime>(app: &AppHandle<R>, payload: Value) {
+    {
+        let state = app.state::<NotificationClicks>();
+        let Ok(mut pending) = state.0.lock() else { return };
+        if pending.len() >= 32 {
+            pending.pop_front();
+        }
+        pending.push_back(payload);
+    }
+    crate::services::tray::show_main_window(app);
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.eval("window.__vgReadNotificationClicks?.()");
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn sms_activation_url(payload: &Value) -> Option<Url> {
+    if payload.get("type")?.as_str()? != "sms" {
+        return None;
+    }
+    let data = payload.get("data")?;
+    let peer = data.get("peerNumber").or_else(|| data.get("conversationId"))?.as_str()?;
+    if peer.is_empty() || peer.len() > 128 {
+        return None;
+    }
+    let mut url = Url::parse("vitelglobal://notification/sms").ok()?;
+    url.query_pairs_mut().append_pair("conversationId", peer);
+    if let Some(message) = data.get("messageId").and_then(Value::as_str) {
+        if !message.is_empty() && message.len() <= 256 {
+            url.query_pairs_mut().append_pair("messageId", message);
+        }
+    }
+    Some(url)
+}
+
+pub fn sms_click_from_url(raw: &str) -> Option<Value> {
+    let url = Url::parse(raw).ok()?;
+    if url.scheme() != "vitelglobal" || url.host_str() != Some("notification")
+        || url.path() != "/sms" || url.port().is_some() || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    sms_click_from_query(&url)
+}
+
+pub fn sms_click_from_hosted_url(url: &Url) -> Option<Value> {
+    let hosted = Url::parse(crate::security::policy::HOSTED_APP_URL).ok()?;
+    if url.origin() != hosted.origin() || url.path() != "/sms" {
+        return None;
+    }
+    sms_click_from_query(url)
+}
+
+fn sms_click_from_query(url: &Url) -> Option<Value> {
+    let peer = url.query_pairs().find(|(name, _)| name == "conversationId")?.1;
+    if peer.is_empty() || peer.len() > 128 {
+        return None;
+    }
+    let message = url.query_pairs()
+        .find(|(name, value)| name == "messageId" && !value.is_empty() && value.len() <= 256)
+        .map(|(_, value)| value);
+    Some(json!({
+        "type": "sms", "screen": "/sms",
+        "data": { "conversationId": peer, "peerNumber": peer, "messageId": message }
+    }))
+}
+
+#[cfg(target_os = "windows")]
+const WINDOWS_AUMID: &str = "com.vitelglobal.desktop";
+
+#[cfg(target_os = "windows")]
+pub fn send_windows_sms(title: &str, body: &str, payload: &Value) -> Result<bool, String> {
+    use windows::{
+        core::HSTRING,
+        Data::Xml::Dom::XmlDocument,
+        UI::Notifications::{ToastNotification, ToastNotificationManager},
+    };
+
+    let Some(url) = sms_activation_url(payload) else { return Ok(false) };
+    fn xml_escape(text: &str) -> String {
+        text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    }
+    let xml = format!(
+        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
+        xml_escape(url.as_str()), xml_escape(title), xml_escape(body)
+    );
+    let result = (|| -> windows::core::Result<()> {
+        let document = XmlDocument::new()?;
+        document.LoadXml(&HSTRING::from(xml))?;
+        let toast = ToastNotification::CreateToastNotification(&document)?;
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_AUMID))?.Show(&toast)
+    })();
+    result.map(|_| true).map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sms_toast_activation_preserves_sender_and_exact_message_id() {
+        let payload = json!({
+            "type": "sms",
+            "data": { "peerNumber": "+17324443154", "messageId": "sms:1&a=b/2" }
+        });
+        let url = sms_activation_url(&payload).unwrap();
+        let click = sms_click_from_url(url.as_str()).unwrap();
+        assert_eq!(click["data"]["conversationId"], "+17324443154");
+        assert_eq!(click["data"]["messageId"], "sms:1&a=b/2");
+    }
+
+    #[test]
+    fn sms_activation_only_handles_its_own_scheme_and_route() {
+        assert!(sms_click_from_url("https://notification/sms?conversationId=123").is_none());
+        assert!(sms_click_from_url("vitelglobal://notification/sms?messageId=123").is_none());
+        assert!(sms_click_from_url("vitelglobal://notification/chat?conversationId=123").is_none());
+        let click = sms_click_from_url("vitelglobal://notification/sms?conversationId=123").unwrap();
+        assert!(click["data"]["messageId"].is_null());
+    }
+
+    #[test]
+    fn sms_service_worker_window_opens_in_the_main_webview() {
+        let target = Url::parse("https://desktop.officemeetings.net/sms?conversationId=%2B123&messageId=42").unwrap();
+        let click = sms_click_from_hosted_url(&target).unwrap();
+        assert_eq!(click["data"]["conversationId"], "+123");
+        assert_eq!(click["data"]["messageId"], "42");
+        let external = Url::parse("https://example.com/sms?conversationId=123").unwrap();
+        assert!(sms_click_from_hosted_url(&external).is_none());
+    }
+}
+
 /// Registers the application's AppUserModelID (`com.vitelglobal.desktop`) in HKCU
 /// so Windows 10/11 Toast Notifications work reliably for both portable and installed EXEs.
 #[cfg(target_os = "windows")]
 pub fn ensure_windows_aumid() {
-    let key_path = r"Software\Classes\AppUserModelId\com.vitelglobal.desktop";
-    match windows_registry::CURRENT_USER.create(key_path) {
+    let key_path = format!(r"Software\Classes\AppUserModelId\{WINDOWS_AUMID}");
+    match windows_registry::CURRENT_USER.create(key_path.as_str()) {
         Ok(key) => {
             if let Err(err) = key.set_string("DisplayName", "VitelGlobal Desktop") {
                 log::warn!("Failed to set AUMID DisplayName: {err}");
@@ -33,7 +173,7 @@ mod macos_un {
         atomic::{AtomicU64, Ordering},
         OnceLock,
     };
-    use tauri::{AppHandle, Manager};
+    use tauri::AppHandle;
 
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
     static DELEGATE: OnceLock<Retained<VgNotificationDelegate>> = OnceLock::new();
@@ -66,7 +206,6 @@ mod macos_un {
             ) {
                 unsafe {
                     if let Some(app) = APP_HANDLE.get() {
-                        crate::services::tray::show_main_window(app);
                         let notification: Option<Retained<AnyObject>> =
                             msg_send![response, notification];
                         if let Some(notif) = notification {
@@ -83,14 +222,8 @@ mod macos_un {
                                         let val: Option<Retained<NSString>> =
                                             msg_send![&*info, objectForKey: &*key];
                                         if let Some(payload_ns) = val {
-                                            let payload_str = payload_ns.to_string();
-                                            if let Some(main_win) =
-                                                app.get_webview_window("main")
-                                            {
-                                                let js = format!(
-                                                    "window.__vgDispatchNotificationClick && window.__vgDispatchNotificationClick({payload_str});"
-                                                );
-                                                let _ = main_win.eval(&js);
+                                            if let Ok(payload) = serde_json::from_str(&payload_ns.to_string()) {
+                                                super::open_notification(app, payload);
                                             }
                                         }
                                     }

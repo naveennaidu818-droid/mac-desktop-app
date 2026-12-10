@@ -1,6 +1,6 @@
 {
   "name": "vitelglobal-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "VitelGlobal Desktop Application powered by Tauri 2",
   "scripts": {

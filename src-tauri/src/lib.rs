@@ -24,6 +24,7 @@ use crate::{
 pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
+        .manage(services::notifications::NotificationClicks::default())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(if cfg!(debug_assertions) {
@@ -75,6 +76,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::desktop::get_app_version,
             commands::desktop::send_native_notification,
+            commands::desktop::take_notification_click,
             commands::desktop::open_external_url,
             commands::desktop::set_autostart,
             commands::desktop::is_autostart_enabled,
@@ -115,12 +117,7 @@ pub fn run() {
                     .notification()
                     .and_then(|n| n.extra().get("payload"))
                 {
-                    if let Some(main_win) = notif_app.get_webview_window("main") {
-                        let js = format!(
-                            "window.__vgDispatchNotificationClick && window.__vgDispatchNotificationClick({payload});"
-                        );
-                        let _ = main_win.eval(&js);
-                    }
+                    services::notifications::open_notification(&notif_app, payload.clone());
                 }
             });
 
@@ -224,6 +221,24 @@ pub fn run() {
                   return tauriInvoke("send_native_notification", { title: t, body: b, payloadJson: pJson });
                 };
 
+                var notificationPayload = function(options, defaultType) {
+                  var data = options.data || {};
+                  var inner = data.data || {};
+                  var type = options.type || data.type || inner.type || options.tag || defaultType;
+                  var screen = options.screen || data.screen || inner.screen || null;
+                  if (type === "sms" || (typeof type === "string" && type.indexOf("sms-") === 0) || screen === "/sms") {
+                    var sms = Object.assign({}, inner, data);
+                    var peer = sms.peerNumber || sms.conversationId || sms.senderNumber || sms.callerNumber;
+                    var messageId = sms.messageId || sms.message_id || sms.out_id || sms.id;
+                    if (peer) {
+                      sms.peerNumber = sms.conversationId = String(peer);
+                      if (messageId) sms.messageId = String(messageId);
+                    }
+                    return { type: "sms", screen: "/sms", data: sms };
+                  }
+                  return { type: type, screen: screen, data: data };
+                };
+
                 var isIncomingCallType = function(type, title, data) {
                   var t = String(type || "").trim().toLowerCase();
                   var dt = String((data && data.type) || "").trim().toLowerCase();
@@ -298,11 +313,7 @@ pub fn run() {
                       var o = opts || {};
                       var title = String(o.title || "VitelGlobal Desktop");
                       var body = String(o.body || "");
-                      var payload = {
-                        type: o.type || null,
-                        screen: o.screen || null,
-                        data: o.data || {}
-                      };
+                      var payload = notificationPayload(o, null);
                       var isCall = isIncomingCallType(o.type, title, o.data);
                       if (isCall) {
                         showIncomingPopup(title, body, o.data || {});
@@ -311,13 +322,13 @@ pub fn run() {
                         hideIncomingPopup();
                       }
                       var isMac = /Mac|Macintosh/i.test(navigator.userAgent || "");
-                      if (isMac) {
+                      if (isMac || (payload.type === "sms" && payload.data.peerNumber)) {
                         return sendNotify(title, body, payload).then(
                           function() { return true; },
                           function() { return false; }
                         );
                       }
-                      // On Windows, non-call notifications (Chat, SMS, Voicemail, Missed Call)
+                      // On Windows, other notifications
                       // proceed to WebView2's native ServiceWorker / Browser Notification API.
                       return Promise.resolve(false);
                     },
@@ -374,7 +385,10 @@ pub fn run() {
                       return Promise.resolve(p);
                     },
                     onNotificationClick: function(cb) {
-                      if (typeof cb === "function") notifyClickCbs.push(cb);
+                      if (typeof cb === "function") {
+                        notifyClickCbs.push(cb);
+                        window.__vgReadNotificationClicks();
+                      }
                       return function() {
                         notifyClickCbs = notifyClickCbs.filter(function(fn) { return fn !== cb; });
                       };
@@ -411,12 +425,8 @@ pub fn run() {
                     this.onerror = null;
                     this.onshow = null;
                     this._isIncomingCall = isIncomingCallType(opts.type || opts.tag, this.title, opts.data);
-                    this._notifType = opts.type || opts.tag || (this._isIncomingCall ? "incoming-call" : "general");
-                    var notifPayload = {
-                      type: this._notifType,
-                      screen: opts.data && opts.data.screen ? opts.data.screen : null,
-                      data: opts.data || {}
-                    };
+                    var notifPayload = notificationPayload(opts, this._isIncomingCall ? "incoming-call" : "general");
+                    this._notifType = notifPayload.type;
                     if (this._isIncomingCall) {
                       showIncomingPopup(this.title, this.body, opts.data || {});
                       if (!/Mac|Macintosh/i.test(navigator.userAgent || "")) {
@@ -442,7 +452,7 @@ pub fn run() {
                               if (window.__vgDispatchNotificationClick) {
                                 window.__vgDispatchNotificationClick(notifPayload);
                               }
-                              if (typeof self.onclick === "function") self.onclick(ev);
+                              if (notifPayload.type !== "sms" && typeof self.onclick === "function") self.onclick(ev);
                             };
                             n.onclose = function(ev) {
                               if (typeof self.onclose === "function") self.onclose(ev);
@@ -459,7 +469,7 @@ pub fn run() {
                           if (window.__vgDispatchNotificationClick) {
                             window.__vgDispatchNotificationClick(notifPayload);
                           }
-                          if (typeof self.onclick === "function") self.onclick(ev);
+                          if (notifPayload.type !== "sms" && typeof self.onclick === "function") self.onclick(ev);
                         };
                         nWin.onerror = function() {
                           sendNotify(self.title, self.body, notifPayload).catch(function(){});
@@ -521,25 +531,28 @@ pub fn run() {
                         hideIncomingPopup();
                       }
                       var swFallback = function() {
-                        return sendNotify(t, b, {
-                          type: opts.type || opts.tag || (isCall ? "incoming-call" : null),
-                          screen: opts.data && opts.data.screen ? opts.data.screen : null,
-                          data: opts.data || {}
-                        }).catch(function(){});
+                        return sendNotify(t, b, notificationPayload(opts, isCall ? "incoming-call" : null));
                       };
                       var isMac = /Mac|Macintosh/i.test(navigator.userAgent || "");
+                      var payload = notificationPayload(opts, null);
+                      if (!isMac && payload.type === "sms" && payload.data.peerNumber) {
+                        return swFallback().catch(function(err) {
+                          if (typeof origSwShow !== "function") throw err;
+                          return origSwShow.call(this, title, options);
+                        }.bind(this));
+                      }
                       if (!isMac && typeof origSwShow === "function") {
                         try {
                           var swPromise = origSwShow.apply(this, arguments);
                           if (swPromise && typeof swPromise.catch === "function") {
-                            return swPromise.catch(function() { return swFallback(); });
+                            return swPromise.catch(function() { return swFallback().catch(function(){}); });
                           }
                           return Promise.resolve(swPromise);
                         } catch (_) {
-                          return swFallback();
+                          return swFallback().catch(function(){});
                         }
                       }
-                      return swFallback();
+                      return swFallback().catch(function(){});
                     };
                   }
                 } catch (_) {}
@@ -613,6 +626,30 @@ pub fn run() {
                   }
                   notifyClickCbs.forEach(function(cb) { try { cb(payload); } catch (_) {} });
                 };
+                // Native clicks can arrive while the hosted document is loading or reloading.
+                // Keep them in the native process until the hosted router subscribes.
+                var readingClicks = false;
+                var readAgain = false;
+                window.__vgReadNotificationClicks = function() {
+                  if (notifyClickCbs.length === 0) return;
+                  if (readingClicks) {
+                    readAgain = true;
+                    return;
+                  }
+                  readingClicks = true;
+                  tauriInvoke("take_notification_click", {}).then(function(payload) {
+                    if (payload) {
+                      window.__vgDispatchNotificationClick(payload);
+                      readAgain = true;
+                    }
+                  }).catch(function(){}).finally(function() {
+                    readingClicks = false;
+                    if (readAgain) {
+                      readAgain = false;
+                      window.__vgReadNotificationClicks();
+                    }
+                  });
+                };
                 var pingWithRetry = function(attempt) {
                   var hasTauri = !!(window.__TAURI__ && window.__TAURI__.core);
                   var hasInternals = !!(window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke);
@@ -656,7 +693,12 @@ pub fn run() {
                     false
                 }
             })
-            .on_new_window(move |url, _features| match classify_navigation(&url) {
+            .on_new_window(move |url, _features| {
+                if let Some(payload) = services::notifications::sms_click_from_hosted_url(&url) {
+                    services::notifications::open_notification(&popup_app, payload);
+                    return NewWindowResponse::Deny;
+                }
+                match classify_navigation(&url) {
                 NavigationDecision::AllowInApp => NewWindowResponse::Allow,
                 NavigationDecision::OpenExternalBrowser => {
                     log::info!("Opening external popup URL in system browser: {url}");
@@ -666,6 +708,7 @@ pub fn run() {
                 NavigationDecision::Block => {
                     log::warn!("Blocked disallowed popup URL: {url}");
                     NewWindowResponse::Deny
+                }
                 }
             })
             .on_download(|_webview, event| {

@@ -2,10 +2,15 @@ use tauri::{AppHandle, Emitter, Runtime};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use crate::{security::validation::validate_deep_link, services::tray::show_main_window};
+use super::notifications::{open_notification, sms_click_from_url};
 
 /// Processes incoming `vitelglobal://` URLs and forwards sanitized routes to the WebView.
 pub fn handle_deep_link_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) {
     for raw in urls {
+        if let Some(payload) = sms_click_from_url(raw) {
+            open_notification(app, payload);
+            continue;
+        }
         match validate_deep_link(raw) {
             Ok(route) => {
                 log::info!("Handling validated deep link route: {route}");

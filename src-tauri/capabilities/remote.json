@@ -28,6 +28,7 @@
     "opener:allow-open-url",
     "allow-get-app-version",
     "allow-send-native-notification",
+    "allow-take-notification-click",
     "allow-open-external-url",
     "allow-set-autostart",
     "allow-is-autostart-enabled",

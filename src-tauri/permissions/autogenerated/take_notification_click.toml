@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-take-notification-click"
+description = "Enables the take_notification_click command without any pre-configured scope."
+commands.allow = ["take_notification_click"]
+
+[[permission]]
+identifier = "deny-take-notification-click"
+description = "Denies the take_notification_click command without any pre-configured scope."
+commands.deny = ["take_notification_click"]

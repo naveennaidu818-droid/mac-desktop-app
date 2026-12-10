@@ -1,0 +1,69 @@
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { test } = require("node:test");
+const { runInNewContext } = require("node:vm");
+
+const source = readFileSync(join(__dirname, "../src-tauri/src/lib.rs"), "utf8");
+const bridge = source.match(/\.initialization_script\(r#"([\s\S]*?)"#\)/)[1];
+
+function startBridge(userAgent, invoke, window = {}) {
+  function ServiceWorkerRegistration() {}
+  window.addEventListener = () => {};
+  window.__TAURI__ = { core: { invoke } };
+  runInNewContext(bridge, {
+    window,
+    navigator: { userAgent },
+    document: { readyState: "loading" },
+    ServiceWorkerRegistration,
+  });
+  return { window, registration: new ServiceWorkerRegistration() };
+}
+
+for (const platform of ["Windows", "Macintosh"]) {
+  test(`${platform} sends an actionable native SMS payload`, async () => {
+    const { window } = startBridge(platform, async (command, args) => {
+      assert.equal(command, "send_native_notification");
+      const payload = JSON.parse(args.payloadJson);
+      assert.equal(payload.type, "sms");
+      assert.equal(payload.screen, "/sms");
+      assert.equal(payload.data.peerNumber, "+1234");
+      assert.equal(payload.data.messageId, "message-5");
+    });
+    assert.equal(await window.vitelDesktop.notify({
+      type: "sms", data: { conversationId: "+1234", messageId: "message-5" },
+    }), true);
+  });
+}
+
+test("worker SMS alerts preserve the sender and message in the native path", async () => {
+  const { registration } = startBridge("Windows", async (command, args) => {
+    assert.equal(command, "send_native_notification");
+    const payload = JSON.parse(args.payloadJson);
+    assert.equal(payload.type, "sms");
+    assert.equal(payload.data.conversationId, "+1234");
+    assert.equal(payload.data.messageId, "message-6");
+  });
+  await registration.showNotification("New SMS", {
+    tag: "sms-1234", data: { type: "sms", data: { conversationId: "+1234", out_id: "message-6" } },
+  });
+});
+
+test("desktop clicks wait for the hosted router and are delivered once", async () => {
+  const payload = { type: "sms", screen: "/sms", data: { conversationId: "+1234", messageId: "message-7" } };
+  const pending = [payload];
+  let reads = 0;
+  const { window } = startBridge("Macintosh", async (command) => {
+    assert.equal(command, "take_notification_click");
+    reads++;
+    return pending.shift();
+  });
+  window.__vgReadNotificationClicks();
+  assert.equal(reads, 0);
+  const received = [];
+  window.vitelDesktop.onNotificationClick((click) => received.push(click));
+  window.__vgReadNotificationClicks();
+  await new Promise(setImmediate);
+  assert.deepEqual(received, [payload]);
+  assert.equal(reads, 2);
+});

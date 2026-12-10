@@ -11,7 +11,7 @@ use crate::{
         policy::HOSTED_APP_URL,
         validation::{validate_external_url, validate_notification},
     },
-    services::{badge, connectivity::is_hosted_app_reachable, updater},
+    services::{badge, connectivity::is_hosted_app_reachable, notifications::NotificationClicks, updater},
 };
 
 #[derive(Debug, Serialize)]
@@ -51,12 +51,21 @@ pub fn send_native_notification<R: Runtime>(
     ensure_trusted_origin(&webview)?;
     let (clean_title, clean_body) = validate_notification(&title, &body)?;
     log::info!("Sending native notification: {clean_title}");
+    let payload: Option<serde_json::Value> = payload_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str(raw).ok());
+    #[cfg(target_os = "windows")]
+    if let Some(value) = &payload {
+        if crate::services::notifications::send_windows_sms(&clean_title, &clean_body, value)? {
+            return Ok(());
+        }
+    }
     #[cfg(target_os = "macos")]
     {
         if crate::services::notifications::send_macos_notification(
             &clean_title,
             &clean_body,
-            payload_json.as_deref(),
+            payload.as_ref().map(serde_json::Value::to_string).as_deref(),
         )
         .is_ok()
         {
@@ -64,15 +73,25 @@ pub fn send_native_notification<R: Runtime>(
         }
     }
     let mut builder = app.notification().builder().title(clean_title).body(clean_body);
-    if let Some(raw) = payload_json {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            builder = builder.extra("payload", val);
-        }
+    if let Some(value) = payload {
+        builder = builder.extra("payload", value);
     }
     builder.show().map_err(|e| {
         log::error!("Failed to display notification: {e}");
         format!("Failed to display notification: {e}")
     })
+}
+
+#[tauri::command]
+pub fn take_notification_click<R: Runtime>(
+    webview: Webview<R>,
+    pending: tauri::State<'_, NotificationClicks>,
+) -> Result<Option<serde_json::Value>, String> {
+    ensure_trusted_origin(&webview)?;
+    if webview.label() != "main" {
+        return Err("Notification clicks are only available to the main window".into());
+    }
+    pending.0.lock().map(|mut queue| queue.pop_front()).map_err(|err| err.to_string())
 }
 
 #[tauri::command]
