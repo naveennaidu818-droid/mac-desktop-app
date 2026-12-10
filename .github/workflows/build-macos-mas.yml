@@ -20,6 +20,7 @@ permissions:
 
 jobs:
   build-mas:
+    if: ${{ inputs.upload_to_app_store }}
     name: Build & Sign Mac App Store (Universal .pkg)
     runs-on: macos-latest
     steps:
@@ -218,7 +219,7 @@ jobs:
 
   build-macos-direct:
     name: Build & Notarize Direct macOS (Universal .dmg)
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
