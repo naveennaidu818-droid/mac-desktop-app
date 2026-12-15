@@ -25,6 +25,7 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .manage(services::notifications::NotificationClicks::default())
+        .manage(services::tray::TrayHidden::default())
         .plugin(
             tauri_plugin_log::Builder::new()
                 .level(if cfg!(debug_assertions) {
@@ -280,11 +281,18 @@ pub fn run() {
                   var notifyActionCbs = [];
                   var winActivatedCbs = [];
                   var pendingClick = null;
+                  var trayHidden = false;
+                  window.__vgSetTrayHidden = function(hidden) {
+                    if (trayHidden === hidden) return;
+                    trayHidden = hidden;
+                    window.dispatchEvent(new CustomEvent("vitelglobal:desktop-tray-changed"));
+                  };
                   window.addEventListener("focus", function() {
                     winActivatedCbs.forEach(function(cb) { try { cb(); } catch (_) {} });
                   });
 
                   window.vitelDesktop = {
+                    isHiddenToTray: function() { return trayHidden; },
                     getInfo: function() {
                       return tauriInvoke("get_app_version", {}).then(function(ver) {
                         return { version: ver || "1.0.0", platform: navigator.platform || "", isDesktop: true, shell: "tauri" };
@@ -687,8 +695,9 @@ pub fn run() {
                 }
               })();
             "#)
-            .on_page_load(move |_window, payload| {
+            .on_page_load(move |window, payload| {
                 log::info!("WebView page load {:?}: {}", payload.event(), payload.url());
+                services::tray::sync_tray_hidden(&window);
             })
             .on_navigation(move |url| match classify_navigation(url) {
                 NavigationDecision::AllowInApp => true,
@@ -793,6 +802,7 @@ pub fn run() {
         .run(|app_handle, event| {
             if matches!(event, RunEvent::Exit) {
                 services::notifications::clear_incoming_call_notification();
+                services::notifications::clear_background_reminder();
             }
             #[cfg(target_os = "macos")]
             if let RunEvent::Reopen {

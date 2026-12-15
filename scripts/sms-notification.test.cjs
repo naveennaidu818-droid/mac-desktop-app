@@ -15,6 +15,7 @@ function startBridge(userAgent, invoke, window = {}) {
     window,
     navigator: { userAgent },
     document: { readyState: "loading" },
+    CustomEvent: class { constructor(type) { this.type = type; } },
     ServiceWorkerRegistration,
   });
   return { window, registration: new ServiceWorkerRegistration() };
@@ -35,6 +36,20 @@ for (const platform of ["Windows", "Macintosh"]) {
     }), true);
   });
 }
+
+test("the desktop bridge publishes tray changes once and remembers the current state", () => {
+  const events = [];
+  const { window } = startBridge("Windows", async () => {}, {
+    dispatchEvent: (event) => events.push(event.type),
+  });
+  assert.equal(window.vitelDesktop.isHiddenToTray(), false);
+  window.__vgSetTrayHidden(true);
+  window.__vgSetTrayHidden(true);
+  assert.equal(window.vitelDesktop.isHiddenToTray(), true);
+  window.__vgSetTrayHidden(false);
+  assert.equal(window.vitelDesktop.isHiddenToTray(), false);
+  assert.deepEqual(events, ["vitelglobal:desktop-tray-changed", "vitelglobal:desktop-tray-changed"]);
+});
 
 test("incoming call delivery reports a failed native alert to the caller", async () => {
   const { window } = startBridge("Windows", async (command) => {

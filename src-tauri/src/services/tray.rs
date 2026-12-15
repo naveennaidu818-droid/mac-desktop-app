@@ -1,46 +1,37 @@
-use std::{
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
-    time::Duration,
-};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, Runtime, WebviewWindow, WindowEvent,
 };
 
+#[derive(Default)]
+pub struct TrayHidden(AtomicBool);
+
+pub fn sync_tray_hidden<R: Runtime>(window: &WebviewWindow<R>) {
+    let hidden = window.state::<TrayHidden>().0.load(Ordering::Relaxed);
+    let _ = window.eval(format!("window.__vgSetTrayHidden?.({hidden});"));
+}
+
+fn set_tray_hidden<R: Runtime>(window: &WebviewWindow<R>, hidden: bool) {
+    window.state::<TrayHidden>().0.store(hidden, Ordering::Relaxed);
+    sync_tray_hidden(window);
+}
+
 pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
     let main = window.clone();
-    let reminder_generation = Arc::new(AtomicU64::new(0));
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            if main.is_visible().unwrap_or(false) && main.hide().is_ok() {
-                let generation = reminder_generation.fetch_add(1, Ordering::Relaxed) + 1;
-                let current_generation = Arc::clone(&reminder_generation);
-                let main = main.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_secs(60)).await;
-                    let app = main.app_handle().clone();
-                    let _ = app.run_on_main_thread(move || {
-                        if current_generation.load(Ordering::Relaxed) != generation
-                            || main.is_visible().unwrap_or(true)
-                        {
-                            return;
-                        }
-                        if let Err(error) =
-                            super::notifications::show_background_reminder(main.app_handle())
-                        {
-                            log::debug!("Background reminder could not be displayed: {error}");
-                        }
-                    });
-                });
+            if !main.state::<TrayHidden>().0.load(Ordering::Relaxed) && main.hide().is_ok() {
+                if let Err(error) = super::notifications::show_background_reminder(main.app_handle()) {
+                    log::debug!("Background reminder could not be displayed: {error}");
+                }
+                set_tray_hidden(&main, true);
             }
         }
-        WindowEvent::Focused(true) | WindowEvent::Destroyed => {
-            reminder_generation.fetch_add(1, Ordering::Relaxed);
+        WindowEvent::Focused(true) if main.is_visible().unwrap_or(false) => {
+            set_tray_hidden(&main, false);
             super::notifications::clear_background_reminder();
         }
         _ => {}
@@ -51,7 +42,9 @@ pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
         super::notifications::clear_background_reminder();
-        let _ = window.show();
+        if window.show().is_ok() {
+            set_tray_hidden(&window, false);
+        }
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
