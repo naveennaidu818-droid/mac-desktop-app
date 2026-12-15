@@ -11,7 +11,7 @@ use crate::{
         policy::HOSTED_APP_URL,
         validation::{validate_external_url, validate_notification},
     },
-    services::{badge, connectivity::is_hosted_app_reachable, notifications::NotificationClicks, updater},
+    services::{badge, connectivity::is_hosted_app_reachable, notifications::{self, NotificationClicks}, updater},
 };
 
 #[derive(Debug, Serialize)]
@@ -324,8 +324,6 @@ pub fn show_incoming_call_popup<R: Runtime>(
 ) -> Result<(), String> {
     ensure_trusted_origin(&webview)?;
     let (clean_title, clean_body) = validate_notification(&title, &body)?;
-    log::info!("Showing incoming call popup: {clean_title}");
-
     let data_val: serde_json::Value =
         serde_json::from_str(&data_json).unwrap_or(serde_json::Value::Object(Default::default()));
     let init_payload = serde_json::json!({
@@ -333,42 +331,55 @@ pub fn show_incoming_call_popup<R: Runtime>(
         "body": clean_body,
         "data": data_val
     });
-    if let Ok(mut guard) = PENDING_INCOMING_CALL_PAYLOAD.lock() {
-        *guard = Some(init_payload.clone());
+    {
+        let mut pending = PENDING_INCOMING_CALL_PAYLOAD.lock()
+            .map_err(|_| "Failed to lock incoming call payload".to_string())?;
+        if pending.as_ref() == Some(&init_payload) {
+            return Ok(());
+        }
+        *pending = Some(init_payload.clone());
     }
 
     let app_for_ui = app.clone();
     app.run_on_main_thread(move || {
-        let still_ringing = PENDING_INCOMING_CALL_PAYLOAD.lock().is_ok_and(|pending| pending.as_ref() == Some(&init_payload));
-        if !still_ringing || app_for_ui.get_webview_window("main").is_some_and(|window| window.is_focused().unwrap_or(false)) {
+        if !incoming_call_is_pending(&init_payload) {
             return;
         }
-        prewarm_incoming_call_window(&app_for_ui);
-        if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
-            let js = format!(
-                "window.__VG_INCOMING_CALL__ = {init_payload}; window.__vgUpdateIncomingCall && window.__vgUpdateIncomingCall({init_payload});"
-            );
-            let _ = win.eval(&js);
-            if let Ok(Some(monitor)) = app_for_ui.primary_monitor() {
-                let pos = monitor.position();
-                let size = monitor.size();
-                let scale = monitor.scale_factor();
-                let origin_x = pos.x as f64 / scale;
-                let origin_y = pos.y as f64 / scale;
-                let logical_w = size.width as f64 / scale;
-                let logical_h = size.height as f64 / scale;
-                let x = origin_x + (logical_w - 400.0).max(20.0);
-                let y = origin_y + (logical_h - 255.0).max(20.0);
-                let _ = win.set_position(tauri::LogicalPosition::new(x, y));
-            }
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_always_on_top(true);
+        let fallback_app = app_for_ui.clone();
+        let fallback_payload = init_payload.clone();
+        let fallback = move || {
+            let ui_app = fallback_app.clone();
+            let payload = fallback_payload.clone();
+            let _ = fallback_app.run_on_main_thread(move || show_incoming_call_fallback(&ui_app, &payload));
+        };
+        if let Err(error) = notifications::show_incoming_call_notification(&clean_title, &clean_body, fallback) {
+            log::warn!("Could not post the incoming call system notification: {error}");
+            show_incoming_call_fallback(&app_for_ui, &init_payload);
         }
     })
-    .map_err(|e| format!("Failed to schedule incoming call popup: {e}"))?;
+    .map_err(|e| format!("Failed to schedule incoming call notification: {e}"))?;
 
     Ok(())
+}
+
+fn incoming_call_is_pending(payload: &serde_json::Value) -> bool {
+    PENDING_INCOMING_CALL_PAYLOAD.lock().is_ok_and(|pending| pending.as_ref() == Some(payload))
+}
+
+fn show_incoming_call_fallback<R: Runtime>(app: &AppHandle<R>, payload: &serde_json::Value) {
+    if !incoming_call_is_pending(payload) {
+        return;
+    }
+    prewarm_incoming_call_window(app);
+    if let Some(win) = app.get_webview_window("incoming-call") {
+        let js = format!(
+            "window.__VG_INCOMING_CALL__ = {payload}; window.__vgUpdateIncomingCall && window.__vgUpdateIncomingCall({payload});"
+        );
+        let _ = win.eval(&js);
+        let _ = win.unminimize();
+        let _ = win.set_always_on_top(true);
+        let _ = win.show();
+    }
 }
 
 #[tauri::command]
@@ -382,6 +393,7 @@ pub fn hide_incoming_call_popup<R: Runtime>(
     }
     let app_for_ui = app.clone();
     let _ = app.run_on_main_thread(move || {
+        notifications::clear_incoming_call_notification();
         if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
             let _ = win.hide();
         }
@@ -408,6 +420,7 @@ pub fn respond_incoming_call<R: Runtime>(
     let app_for_ui = app.clone();
     let action_clone = action.clone();
     let _ = app.run_on_main_thread(move || {
+        notifications::clear_incoming_call_notification();
         if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
             let _ = win.hide();
         }

@@ -36,7 +36,7 @@ for (const platform of ["Windows", "Macintosh"]) {
   });
 }
 
-test("incoming call delivery reports a failed native popup to the caller", async () => {
+test("incoming call delivery reports a failed native alert to the caller", async () => {
   const { window } = startBridge("Windows", async (command) => {
     if (command === "show_incoming_call_popup") throw new Error("Popup unavailable");
   });
@@ -45,19 +45,27 @@ test("incoming call delivery reports a failed native popup to the caller", async
   }), false);
 });
 
-test("a macOS service-worker incoming call shows only the call popup", async () => {
-  const commands = [];
-  const { registration } = startBridge("Macintosh", async (command) => {
-    commands.push(command);
-  });
+for (const platform of ["Windows", "Macintosh"]) {
+  test(`${platform} sends one incoming call alert through its native command and clears it`, async () => {
+    const commands = [];
+    const { registration, window } = startBridge(platform, async (command, args) => {
+      commands.push(command);
+      if (command === "show_incoming_call_popup") {
+        assert.equal(args.title, "Incoming call");
+        assert.equal(JSON.parse(args.dataJson).callId, "call-515");
+      }
+    });
 
-  await registration.showNotification("Incoming call", {
-    tag: "incoming-call-call-515", data: { type: "incoming-call", callId: "call-515" },
-  });
+    await registration.showNotification("Incoming call", {
+      tag: "incoming-call-call-515", data: { type: "incoming-call", callId: "call-515" },
+    });
+    await window.vitelDesktop.clearNotifications("incoming-call");
 
-  assert.equal(commands.filter((command) => command === "show_incoming_call_popup").length, 1);
-  assert.equal(commands.includes("send_native_notification"), false);
-});
+    assert.equal(commands.filter((command) => command === "show_incoming_call_popup").length, 1);
+    assert.equal(commands.filter((command) => command === "hide_incoming_call_popup").length, 1);
+    assert.equal(commands.includes("send_native_notification"), false);
+  });
+}
 
 test("worker SMS alerts preserve the sender and message in the native path", async () => {
   const { registration } = startBridge("Windows", async (command, args) => {

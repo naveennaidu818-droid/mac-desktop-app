@@ -8,9 +8,38 @@ pub struct NotificationClicks(pub Mutex<VecDeque<Value>>);
 
 pub const ACTIVE_CALL_NOTIFICATION_URL: &str = "vitelglobal://notification/active-call";
 pub const BACKGROUND_REMINDER_URL: &str = "vitelglobal://notification/background";
+pub const INCOMING_CALL_NOTIFICATION_URL: &str = "vitelglobal://notification/incoming-call";
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 const BACKGROUND_REMINDER_TAG: &str = "vg-background";
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+const INCOMING_CALL_TAG: &str = "vg-incoming-call";
+
+pub fn show_incoming_call_notification(
+    _title: &str,
+    _body: &str,
+    _on_error: impl Fn() + 'static,
+) -> Result<(), String> {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let payload = json!({ "type": "incoming-call", "screen": "/calls" });
+    #[cfg(target_os = "windows")]
+    return match send_windows_notification(_title, _body, &payload) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("Windows notifications are disabled for VitelGlobal".into()),
+        Err(error) => Err(error),
+    };
+    #[cfg(target_os = "macos")]
+    return macos_un::send_with_error_handler(_title, _body, Some(&payload.to_string()), _on_error);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    Err("Incoming call system notifications are unavailable on this platform".into())
+}
+
+pub fn clear_incoming_call_notification() {
+    #[cfg(target_os = "windows")]
+    let _ = remove_windows_notification(INCOMING_CALL_TAG, INCOMING_CALL_TAG);
+    #[cfg(target_os = "macos")]
+    macos_un::clear(INCOMING_CALL_TAG);
+}
 
 pub fn show_background_reminder<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let title = "Desktop app running in the background";
@@ -124,14 +153,17 @@ pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Re
     use windows::{
         core::HSTRING,
         Data::Xml::Dom::XmlDocument,
-        UI::Notifications::{ToastNotification, ToastNotificationManager},
+        UI::Notifications::{NotificationSetting, ToastNotification, ToastNotificationManager},
     };
 
     let active_call = payload["type"].as_str() == Some("active-call");
+    let incoming_call = payload["type"].as_str() == Some("incoming-call");
     let (url, identity) = if active_call {
         let tag = payload["data"]["notificationTag"].as_str().and_then(active_call_tag)
             .ok_or_else(|| "Invalid active call notification tag".to_string())?;
         (ACTIVE_CALL_NOTIFICATION_URL.to_string(), Some((&tag[..16], WINDOWS_ACTIVE_CALL_GROUP)))
+    } else if incoming_call {
+        (INCOMING_CALL_NOTIFICATION_URL.to_string(), Some((INCOMING_CALL_TAG, INCOMING_CALL_TAG)))
     } else if payload["type"].as_str() == Some("background-reminder") {
         (BACKGROUND_REMINDER_URL.to_string(), Some((BACKGROUND_REMINDER_TAG, BACKGROUND_REMINDER_TAG)))
     } else if let Some(url) = sms_activation_url(payload) {
@@ -143,16 +175,25 @@ pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Re
         text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     }
     let audio = if identity.is_some() { r#"<audio silent="true"/>"# } else { "" };
-    let (scenario, actions) = if active_call {
-        (r#" scenario="reminder""#, r#"<actions><action content="Close" arguments="dismiss" activationType="system"/></actions>"#)
+    let (scenario, actions) = if incoming_call {
+        (r#" scenario="incomingCall""#, format!(
+            r#"<actions><action content="Open VitelGlobal" arguments="{}" activationType="protocol"/><action content="Dismiss" arguments="dismiss" activationType="system"/></actions>"#,
+            xml_escape(&url)
+        ))
+    } else if active_call {
+        (r#" scenario="reminder""#, r#"<actions><action content="Close" arguments="dismiss" activationType="system"/></actions>"#.into())
     } else {
-        ("", "")
+        ("", String::new())
     };
     let xml = format!(
         r#"<toast activationType="protocol" launch="{}"{}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{}{}</toast>"#,
         xml_escape(&url), scenario, xml_escape(title), xml_escape(body), actions, audio
     );
-    let result = (|| -> windows::core::Result<()> {
+    let result = (|| -> windows::core::Result<bool> {
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_AUMID))?;
+        if incoming_call && notifier.Setting()? != NotificationSetting::Enabled {
+            return Ok(false);
+        }
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
@@ -160,9 +201,10 @@ pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Re
             toast.SetTag(&HSTRING::from(tag))?;
             toast.SetGroup(&HSTRING::from(group))?;
         }
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_AUMID))?.Show(&toast)
+        notifier.Show(&toast)?;
+        Ok(true)
     })();
-    result.map(|_| true).map_err(|err| err.to_string())
+    result.map_err(|err| err.to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -377,6 +419,15 @@ mod macos_un {
     }
 
     pub fn send(title: &str, body: &str, payload_json: Option<&str>) -> Result<(), String> {
+        send_with_error_handler(title, body, payload_json, || {})
+    }
+
+    pub fn send_with_error_handler(
+        title: &str,
+        body: &str,
+        payload_json: Option<&str>,
+        on_error: impl Fn() + 'static,
+    ) -> Result<(), String> {
         let payload = payload_json.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
         let active_call_tag = payload.as_ref().and_then(|value| {
             (value["type"].as_str() == Some("active-call"))
@@ -384,10 +435,10 @@ mod macos_un {
                 .flatten()
                 .filter(|tag| super::active_call_tag(tag).is_some())
         });
-        let tag = if payload.as_ref().and_then(|value| value["type"].as_str()) == Some("background-reminder") {
-            Some(super::BACKGROUND_REMINDER_TAG)
-        } else {
-            active_call_tag
+        let tag = match payload.as_ref().and_then(|value| value["type"].as_str()) {
+            Some("background-reminder") => Some(super::BACKGROUND_REMINDER_TAG),
+            Some("incoming-call") => Some(super::INCOMING_CALL_TAG),
+            _ => active_call_tag,
         };
         unsafe {
             let center_cls = AnyClass::get(c"UNUserNotificationCenter")
@@ -445,9 +496,10 @@ mod macos_un {
                 trigger: nil_trigger
             ];
 
-            let completion = RcBlock::new(|err: *mut AnyObject| {
+            let completion = RcBlock::new(move |err: *mut AnyObject| {
                 if !err.is_null() {
                     log::error!("macOS UNUserNotificationCenter addNotificationRequest failed");
+                    on_error();
                 }
             });
             let _: () = msg_send![

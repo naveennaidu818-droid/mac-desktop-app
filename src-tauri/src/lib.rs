@@ -790,6 +790,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building VitelGlobal Desktop")
         .run(|app_handle, event| {
+            if matches!(event, RunEvent::Exit) {
+                services::notifications::clear_incoming_call_notification();
+            }
             #[cfg(target_os = "macos")]
             if let RunEvent::Reopen {
                 has_visible_windows: false,
