@@ -66,7 +66,8 @@ jobs:
         run: |
           $installer = Get-ChildItem dist/windows -Filter '*-setup.exe' | Select-Object -First 1
           if (-not $installer) { throw "The Windows setup file is missing." }
-          $logs = Join-Path $env:APPDATA 'VitelGloballogs'
+          $logs = Join-Path (Join-Path $env:APPDATA 'VitelGlobal') 'logs'
+          if (Test-Path -LiteralPath $logs) { throw "The folder already exists before install: $logs" }
           $process = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "VitelGlobal Setup failed with exit code $($process.ExitCode)." }
           if (-not (Test-Path -LiteralPath $logs -PathType Container)) {
