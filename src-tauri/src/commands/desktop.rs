@@ -56,20 +56,19 @@ pub fn send_native_notification<R: Runtime>(
         .and_then(|raw| serde_json::from_str(raw).ok());
     #[cfg(target_os = "windows")]
     if let Some(value) = &payload {
-        if crate::services::notifications::send_windows_sms(&clean_title, &clean_body, value)? {
+        if crate::services::notifications::send_windows_notification(&clean_title, &clean_body, value)? {
             return Ok(());
         }
     }
     #[cfg(target_os = "macos")]
     {
-        if crate::services::notifications::send_macos_notification(
+        let result = crate::services::notifications::send_macos_notification(
             &clean_title,
             &clean_body,
             payload.as_ref().map(serde_json::Value::to_string).as_deref(),
-        )
-        .is_ok()
-        {
-            return Ok(());
+        );
+        if result.is_ok() || payload.as_ref().and_then(|value| value["type"].as_str()) == Some("active-call") {
+            return result;
         }
     }
     let mut builder = app.notification().builder().title(clean_title).body(clean_body);
@@ -80,6 +79,21 @@ pub fn send_native_notification<R: Runtime>(
         log::error!("Failed to display notification: {e}");
         format!("Failed to display notification: {e}")
     })
+}
+
+#[tauri::command]
+pub fn clear_active_call_notification<R: Runtime>(
+    webview: Webview<R>,
+    tag: String,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    #[cfg(target_os = "windows")]
+    crate::services::notifications::clear_windows_active_call_notification(&tag)?;
+    #[cfg(target_os = "macos")]
+    crate::services::notifications::clear_macos_active_call_notification(&tag);
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = tag;
+    Ok(())
 }
 
 #[tauri::command]

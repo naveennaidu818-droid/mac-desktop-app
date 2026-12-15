@@ -4,6 +4,8 @@ use tauri::{
     AppHandle, Manager, Runtime,
 };
 use tauri_plugin_opener::OpenerExt;
+#[cfg(target_os = "windows")]
+use tauri_plugin_dialog::DialogExt;
 
 use crate::security::policy::HOSTED_APP_URL;
 
@@ -15,6 +17,38 @@ fn open_logs_dir<R: Runtime>(app: &AppHandle<R>) {
             .opener()
             .open_path(log_dir.to_string_lossy().to_string(), None::<&str>);
     }
+}
+
+#[cfg(target_os = "windows")]
+fn request_taskbar_pin<R: Runtime>(app: &AppHandle<R>) {
+    use windows::{
+        core::factory,
+        UI::Shell::{ITaskbarManagerDesktopAppSupportStatics, TaskbarManager},
+    };
+
+    let request = (|| {
+        factory::<TaskbarManager, ITaskbarManagerDesktopAppSupportStatics>()?;
+        let manager = TaskbarManager::GetDefault()?;
+        if manager.IsPinningAllowed()? {
+            // Windows handles its own confirmation and returns success if already pinned.
+            manager.RequestPinCurrentAppAsync().map(Some)
+        } else {
+            Ok(None)
+        }
+    })();
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let unavailable = match request {
+            Ok(Some(operation)) => operation.await.is_err(),
+            Ok(None) | Err(_) => true,
+        };
+        if unavailable {
+            handle.dialog()
+                .message("Right-click the VitelGlobal icon on the Windows taskbar and select Pin to taskbar.")
+                .title("Pin VitelGlobal to the taskbar")
+                .show(|_| {});
+        }
+    });
 }
 
 /// Builds and attaches the native application menu bar (`File`, `Edit`, `View`, `Window`, `Help`)
@@ -215,6 +249,10 @@ pub fn setup_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let help_webapp = MenuItem::with_id(app, "menu_help_webapp", "Launch Web App", true, None::<&str>)?;
     let help_logs = MenuItem::with_id(app, "menu_help_logs", "Open Logs", true, None::<&str>)?;
     let help_sub = Submenu::with_items(app, "Help", true, &[&help_website, &help_webapp, &help_logs])?;
+    #[cfg(target_os = "windows")]
+    help_sub.append(&MenuItem::with_id(
+        app, "menu_pin_taskbar", "Pin to taskbar", true, None::<&str>,
+    )?)?;
     menu.append(&help_sub)?;
 
     app.set_menu(menu)?;
@@ -241,6 +279,11 @@ pub fn setup_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             }
         }
         "menu_open_logs" | "menu_help_logs" => open_logs_dir(app),
+        #[cfg(target_os = "windows")]
+        "menu_pin_taskbar" => {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || request_taskbar_pin(&handle));
+        }
         #[cfg(feature = "direct-distribution")]
         "menu_check_updates" => {
             let handle = app.clone();

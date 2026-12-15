@@ -1,8 +1,54 @@
+use std::{sync::Mutex, time::Duration};
+
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, Runtime,
+    AppHandle, Emitter, Manager, Runtime, WebviewWindow, WindowEvent,
 };
+use tauri_plugin_notification::NotificationExt;
+
+const BACKGROUND_REMINDER_INTERVAL: Duration = Duration::from_secs(40);
+
+pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
+    let main = window.clone();
+    let reminder = Mutex::new(None::<tauri::async_runtime::JoinHandle<()>>);
+    window.on_window_event(move |event| {
+        let mut reminder = match event {
+            WindowEvent::CloseRequested { .. } | WindowEvent::Focused(true) | WindowEvent::Destroyed => {
+                reminder.lock().unwrap_or_else(|error| error.into_inner())
+            }
+            _ => return,
+        };
+        if let Some(previous) = reminder.take() {
+            previous.abort();
+        }
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            if main.hide().is_err() {
+                return;
+            }
+            let window = main.clone();
+            *reminder = Some(tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(BACKGROUND_REMINDER_INTERVAL).await;
+                    if !matches!(window.is_visible(), Ok(false)) {
+                        break;
+                    }
+                    if let Err(error) = window
+                        .app_handle()
+                        .notification()
+                        .builder()
+                        .title("Desktop app running in the background")
+                        .body("Open VitelGlobal from the tray to return to the app.")
+                        .show()
+                    {
+                        log::debug!("Background reminder could not be displayed: {error}");
+                    }
+                }
+            }));
+        }
+    });
+}
 
 /// Restores, unminimizes, and focuses the main application window.
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {

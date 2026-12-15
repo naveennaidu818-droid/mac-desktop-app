@@ -1,7 +1,8 @@
 use url::Url;
 
 /// Primary hosted VitelGlobal application URL.
-pub const HOSTED_APP_URL: &str = "https://desktop.officemeetings.net";
+// Previous hosted app URL: https://desktop.officemeetings.net
+pub const HOSTED_APP_URL: &str = "https://desktop.vitelglobal.com/";
 
 /// Hostnames permitted for in-WebView navigation (VitelGlobal + subdomains).
 const APPROVED_APP_SUFFIXES: &[&str] = &["officemeetings.net", "vitelglobal.com"];
@@ -107,7 +108,7 @@ mod tests {
 
     #[test]
     fn allows_vitelglobal_https_in_app() {
-        let u = Url::parse("https://desktop.officemeetings.net/login").unwrap();
+        let u = Url::parse("https://desktop.vitelglobal.com/login").unwrap();
         assert_eq!(classify_navigation(&u), NavigationDecision::AllowInApp);
         assert!(is_trusted_ipc_origin(&u));
     }

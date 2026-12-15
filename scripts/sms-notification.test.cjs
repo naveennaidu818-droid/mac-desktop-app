@@ -36,6 +36,15 @@ for (const platform of ["Windows", "Macintosh"]) {
   });
 }
 
+test("incoming call delivery reports a failed native popup to the caller", async () => {
+  const { window } = startBridge("Windows", async (command) => {
+    if (command === "show_incoming_call_popup") throw new Error("Popup unavailable");
+  });
+  assert.equal(await window.vitelDesktop.notify({
+    type: "incoming-call", title: "Incoming call", data: { callId: "call-1" },
+  }), false);
+});
+
 test("worker SMS alerts preserve the sender and message in the native path", async () => {
   const { registration } = startBridge("Windows", async (command, args) => {
     assert.equal(command, "send_native_notification");
@@ -67,3 +76,26 @@ test("desktop clicks wait for the hosted router and are delivered once", async (
   assert.deepEqual(received, [payload]);
   assert.equal(reads, 2);
 });
+
+for (const platform of ["Windows", "Macintosh"]) {
+  test(`${platform} returns an active call alert to Calls and clears only its tag`, async () => {
+    const tag = "vitelglobal-active-call-37cae08a-c14c-4704-949f-ec4ce49dfe28";
+    const commands = [];
+    const { window } = startBridge(platform, async (command, args) => {
+      commands.push(command);
+      if (command === "send_native_notification") {
+        assert.equal(args.title, "Call in progress");
+        assert.deepEqual(JSON.parse(args.payloadJson), {
+          type: "active-call", screen: "/calls", data: { notificationTag: tag },
+        });
+      } else {
+        assert.equal(args.tag, tag);
+      }
+    });
+    assert.equal(await window.vitelDesktop.showActiveCallNotification({
+      title: "Call in progress", body: "Audio call", tag,
+    }), true);
+    await window.vitelDesktop.clearActiveCallNotification(tag);
+    assert.deepEqual(commands, ["send_native_notification", "clear_active_call_notification"]);
+  });
+}

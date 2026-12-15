@@ -119,7 +119,7 @@
       <h1>Connection Unavailable</h1>
       <p>
         VitelGlobal Desktop could not reach
-        <strong>desktop.officemeetings.net</strong>. Check your internet, VPN, or
+        <strong>desktop.vitelglobal.com</strong>. Check your internet, VPN, or
         firewall connection and try again.
       </p>
       <div id="status" class="status">Network error or service unreachable.</div>
@@ -158,11 +158,11 @@
       retryBtn.addEventListener("click", async () => {
         retryBtn.disabled = true;
         retryBtn.textContent = "Connecting...";
-        statusEl.textContent = "Checking connectivity to desktop.officemeetings.net...";
+        statusEl.textContent = "Checking connectivity to desktop.vitelglobal.com...";
         try {
           const ok = await invokeTauri("retry_connection");
           if (!ok) {
-            statusEl.textContent = "Still unable to reach desktop.officemeetings.net.";
+            statusEl.textContent = "Still unable to reach desktop.vitelglobal.com.";
           }
         } catch (err) {
           statusEl.textContent = String(err);

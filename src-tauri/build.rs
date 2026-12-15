@@ -7,6 +7,7 @@ fn main() {
             tauri_build::AppManifest::new().commands(&[
                 "get_app_version",
                 "send_native_notification",
+                "clear_active_call_notification",
                 "take_notification_click",
                 "open_external_url",
                 "set_autostart",

@@ -6,6 +6,8 @@ use url::Url;
 #[derive(Default)]
 pub struct NotificationClicks(pub Mutex<VecDeque<Value>>);
 
+pub const ACTIVE_CALL_NOTIFICATION_URL: &str = "vitelglobal://notification/active-call";
+
 pub fn open_notification<R: Runtime>(app: &AppHandle<R>, payload: Value) {
     {
         let state = app.state::<NotificationClicks>();
@@ -77,29 +79,63 @@ fn sms_click_from_query(url: &Url) -> Option<Value> {
 #[cfg(target_os = "windows")]
 const WINDOWS_AUMID: &str = "com.vitelglobal.desktop";
 
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+fn active_call_tag(tag: &str) -> Option<&str> {
+    tag.strip_prefix("vitelglobal-active-call-").filter(|id| {
+        id.len() == 36 && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+    })
+}
+
 #[cfg(target_os = "windows")]
-pub fn send_windows_sms(title: &str, body: &str, payload: &Value) -> Result<bool, String> {
+const WINDOWS_ACTIVE_CALL_GROUP: &str = "active-call";
+
+#[cfg(target_os = "windows")]
+pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Result<bool, String> {
     use windows::{
         core::HSTRING,
         Data::Xml::Dom::XmlDocument,
         UI::Notifications::{ToastNotification, ToastNotificationManager},
     };
 
-    let Some(url) = sms_activation_url(payload) else { return Ok(false) };
+    let (url, tag, audio) = if payload["type"].as_str() == Some("active-call") {
+        let tag = payload["data"]["notificationTag"].as_str().and_then(active_call_tag)
+            .ok_or_else(|| "Invalid active call notification tag".to_string())?;
+        (ACTIVE_CALL_NOTIFICATION_URL.to_string(), Some(tag), r#"<audio silent="true"/>"#)
+    } else if let Some(url) = sms_activation_url(payload) {
+        (url.to_string(), None, "")
+    } else {
+        return Ok(false);
+    };
     fn xml_escape(text: &str) -> String {
         text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     }
     let xml = format!(
-        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual></toast>"#,
-        xml_escape(url.as_str()), xml_escape(title), xml_escape(body)
+        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{}</toast>"#,
+        xml_escape(&url), xml_escape(title), xml_escape(body), audio
     );
     let result = (|| -> windows::core::Result<()> {
         let document = XmlDocument::new()?;
         document.LoadXml(&HSTRING::from(xml))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
+        if let Some(tag) = tag {
+            toast.SetTag(&HSTRING::from(&tag[..16]))?;
+            toast.SetGroup(&HSTRING::from(WINDOWS_ACTIVE_CALL_GROUP))?;
+        }
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_AUMID))?.Show(&toast)
     })();
     result.map(|_| true).map_err(|err| err.to_string())
+}
+
+#[cfg(target_os = "windows")]
+pub fn clear_windows_active_call_notification(tag: &str) -> Result<(), String> {
+    use windows::{core::HSTRING, UI::Notifications::ToastNotificationManager};
+
+    let Some(tag) = active_call_tag(tag) else { return Ok(()) };
+    ToastNotificationManager::History().and_then(|history| history.RemoveGroupedTagWithId(
+        &HSTRING::from(&tag[..16]),
+        &HSTRING::from(WINDOWS_ACTIVE_CALL_GROUP),
+        &HSTRING::from(WINDOWS_AUMID),
+    )).map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
@@ -129,7 +165,7 @@ mod tests {
 
     #[test]
     fn sms_service_worker_window_opens_in_the_main_webview() {
-        let target = Url::parse("https://desktop.officemeetings.net/sms?conversationId=%2B123&messageId=42").unwrap();
+        let target = Url::parse("https://desktop.vitelglobal.com/sms?conversationId=%2B123&messageId=42").unwrap();
         let click = sms_click_from_hosted_url(&target).unwrap();
         assert_eq!(click["data"]["conversationId"], "+123");
         assert_eq!(click["data"]["messageId"], "42");
@@ -178,6 +214,27 @@ mod macos_un {
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
     static DELEGATE: OnceLock<Retained<VgNotificationDelegate>> = OnceLock::new();
     static NOTIF_SEQ: AtomicU64 = AtomicU64::new(1);
+
+    pub fn clear_active_call(tag: &str) {
+        if super::active_call_tag(tag).is_none() {
+            return;
+        }
+        unsafe {
+            let (Some(center_cls), Some(array_cls)) = (
+                AnyClass::get(c"UNUserNotificationCenter"),
+                AnyClass::get(c"NSArray"),
+            ) else {
+                return;
+            };
+            let center: Option<Retained<AnyObject>> = msg_send![center_cls, currentNotificationCenter];
+            if let Some(center) = center {
+                let id = NSString::from_str(tag);
+                let ids: Retained<AnyObject> = msg_send![array_cls, arrayWithObject: &*id];
+                let _: () = msg_send![&*center, removePendingNotificationRequestsWithIdentifiers: &*ids];
+                let _: () = msg_send![&*center, removeDeliveredNotificationsWithIdentifiers: &*ids];
+            }
+        }
+    }
 
     define_class!(
         #[unsafe(super(NSObject))]
@@ -280,6 +337,13 @@ mod macos_un {
     }
 
     pub fn send(title: &str, body: &str, payload_json: Option<&str>) -> Result<(), String> {
+        let payload = payload_json.and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+        let active_call_tag = payload.as_ref().and_then(|value| {
+            (value["type"].as_str() == Some("active-call"))
+                .then(|| value["data"]["notificationTag"].as_str())
+                .flatten()
+                .filter(|tag| super::active_call_tag(tag).is_some())
+        });
         unsafe {
             let center_cls = AnyClass::get(c"UNUserNotificationCenter")
                 .ok_or_else(|| "UNUserNotificationCenter unavailable".to_string())?;
@@ -297,7 +361,7 @@ mod macos_un {
             let _: () = msg_send![&*content, setTitle: &*title_ns];
             let _: () = msg_send![&*content, setBody: &*body_ns];
 
-            if let Some(sound_cls) = AnyClass::get(c"UNNotificationSound") {
+            if let Some(sound_cls) = AnyClass::get(c"UNNotificationSound").filter(|_| active_call_tag.is_none()) {
                 let default_sound: Option<Retained<AnyObject>> =
                     msg_send![sound_cls, defaultSound];
                 if let Some(sound) = default_sound {
@@ -323,7 +387,8 @@ mod macos_un {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
                 .unwrap_or(0);
-            let req_id = NSString::from_str(&format!("vg-{ts}-{seq}"));
+            let generated_id = format!("vg-{ts}-{seq}");
+            let req_id = NSString::from_str(active_call_tag.unwrap_or(&generated_id));
 
             let req_cls = AnyClass::get(c"UNNotificationRequest")
                 .ok_or_else(|| "UNNotificationRequest unavailable".to_string())?;
@@ -365,4 +430,9 @@ pub fn send_macos_notification(
     payload_json: Option<&str>,
 ) -> Result<(), String> {
     macos_un::send(title, body, payload_json)
+}
+
+#[cfg(target_os = "macos")]
+pub fn clear_macos_active_call_notification(tag: &str) {
+    macos_un::clear_active_call(tag);
 }

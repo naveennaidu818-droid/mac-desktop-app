@@ -4,7 +4,7 @@ pub mod services;
 
 use tauri::{
     webview::NewWindowResponse, window::Color, Manager, RunEvent, WebviewUrl,
-    WebviewWindowBuilder, WindowEvent,
+    WebviewWindowBuilder,
 };
 use tauri_plugin_autostart::MacosLauncher;
 use tauri_plugin_notification::NotificationExt;
@@ -76,6 +76,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::desktop::get_app_version,
             commands::desktop::send_native_notification,
+            commands::desktop::clear_active_call_notification,
             commands::desktop::take_notification_click,
             commands::desktop::open_external_url,
             commands::desktop::set_autostart,
@@ -139,6 +140,7 @@ pub fn run() {
             .resizable(true)
             .center()
             .disable_drag_drop_handler()
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             .background_color(Color(246, 248, 255, 255))
             .additional_browser_args(
                 "--autoplay-policy=no-user-gesture-required \
@@ -260,11 +262,11 @@ pub fn run() {
                 };
                 var showIncomingPopup = function(title, body, dataObj) {
                   tauriInvoke("flash_window", { flash: true }).catch(function(){});
-                  tauriInvoke("show_incoming_call_popup", {
+                  return tauriInvoke("show_incoming_call_popup", {
                     title: String(title || "Incoming Audio Call"),
                     body: String(body || ""),
                     dataJson: JSON.stringify(dataObj || {})
-                  }).catch(function(){});
+                  });
                 };
                 var hideIncomingPopup = function() {
                   tauriInvoke("hide_incoming_call_popup").catch(function(){});
@@ -303,7 +305,7 @@ pub fn run() {
                       return tauriInvoke("check_for_updates", {}).catch(function(){ return null; });
                     },
                     home: function() {
-                      window.location.href = "https://desktop.officemeetings.net";
+                      window.location.href = "https://desktop.vitelglobal.com/";
                       return Promise.resolve();
                     },
                     setBadgeCount: function(count) {
@@ -316,8 +318,10 @@ pub fn run() {
                       var payload = notificationPayload(o, null);
                       var isCall = isIncomingCallType(o.type, title, o.data);
                       if (isCall) {
-                        showIncomingPopup(title, body, o.data || {});
-                        return Promise.resolve(true);
+                        return showIncomingPopup(title, body, o.data || {}).then(
+                          function() { return true; },
+                          function() { return false; }
+                        );
                       } else if (isCallEndedType(o.type, o.data)) {
                         hideIncomingPopup();
                       }
@@ -331,6 +335,15 @@ pub fn run() {
                       // On Windows, other notifications
                       // proceed to WebView2's native ServiceWorker / Browser Notification API.
                       return Promise.resolve(false);
+                    },
+                    showActiveCallNotification: function(opts) {
+                      if (!/Windows|Macintosh/i.test(navigator.userAgent || "")) return Promise.resolve(false);
+                      return sendNotify(opts.title, opts.body, {
+                        type: "active-call", screen: "/calls", data: { notificationTag: opts.tag }
+                      }).then(function() { return true; });
+                    },
+                    clearActiveCallNotification: function(tag) {
+                      return tauriInvoke("clear_active_call_notification", { tag: tag });
                     },
                     flashFrame: function(flag) {
                       return tauriInvoke("flash_window", { flash: !!flag }).catch(function(){});
@@ -428,7 +441,7 @@ pub fn run() {
                     var notifPayload = notificationPayload(opts, this._isIncomingCall ? "incoming-call" : "general");
                     this._notifType = notifPayload.type;
                     if (this._isIncomingCall) {
-                      showIncomingPopup(this.title, this.body, opts.data || {});
+                      showIncomingPopup(this.title, this.body, opts.data || {}).catch(function(){});
                       if (!/Mac|Macintosh/i.test(navigator.userAgent || "")) {
                         return;
                       }
@@ -523,10 +536,11 @@ pub fn run() {
                       var b = String(opts.body || "");
                       var isCall = isIncomingCallType(opts.type || opts.tag, t, opts.data);
                       if (isCall) {
-                        showIncomingPopup(t, b, opts.data || {});
+                        var popup = showIncomingPopup(t, b, opts.data || {});
                         if (!/Mac|Macintosh/i.test(navigator.userAgent || "")) {
-                          return Promise.resolve();
+                          return popup;
                         }
+                        popup.catch(function(){});
                       } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                         hideIncomingPopup();
                       }
@@ -738,14 +752,7 @@ pub fn run() {
                 });
             });
 
-            // Close-to-tray behavior: keep SIP/WebRTC/Chat alive in the background.
-            let win_clone = main_window.clone();
-            main_window.on_window_event(move |event| {
-                if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = win_clone.hide();
-                }
-            });
+            services::tray::keep_window_running_in_tray(&main_window);
 
             // Non-blocking startup connectivity check: show local recovery UI if offline.
             let offline_handle = app_handle.clone();
@@ -754,9 +761,9 @@ pub fn run() {
                     log::warn!("Hosted app unreachable on startup; switching to recovery UI");
                     if let Some(win) = offline_handle.get_webview_window("main") {
                         let fallback = if cfg!(target_os = "windows") {
-                            "http://tauri.localhost/index.html?reason=Unable%20to%20reach%20desktop.officemeetings.net"
+                            "http://tauri.localhost/index.html"
                         } else {
-                            "tauri://localhost/index.html?reason=Unable%20to%20reach%20desktop.officemeetings.net"
+                            "tauri://localhost/index.html"
                         };
                         if let Ok(url) = fallback.parse() {
                             let _ = win.navigate(url);
@@ -831,11 +838,8 @@ fn install_windows_webview_permissions<R: tauri::Runtime>(window: &tauri::Webvie
             } else {
                 String::new()
             };
-            let is_trusted = uri_str.starts_with("https://desktop.officemeetings.net")
-                || uri_str.contains(".officemeetings.net")
-                || uri_str.contains(".vitelglobal.com")
-                || uri_str.starts_with("http://tauri.localhost")
-                || uri_str.starts_with("https://tauri.localhost");
+            let is_trusted = url::Url::parse(&uri_str)
+                .is_ok_and(|url| crate::security::policy::is_trusted_ipc_origin(&url));
 
             if is_trusted
                 && matches!(

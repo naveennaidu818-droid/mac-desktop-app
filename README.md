@@ -1,11 +1,11 @@
 # VitelGlobal Desktop (Tauri 2)
 
-Native Windows and macOS desktop wrapper for **VitelGlobal** (`https://desktop.officemeetings.net`), built with **Tauri 2** and **Rust**.
+Native Windows and macOS desktop wrapper for **VitelGlobal** (`https://desktop.vitelglobal.com`), built with **Tauri 2** and **Rust**.
 
 ## Architecture
 
-- **Hosted Web Application**: Loads `https://desktop.officemeetings.net` directly inside the OS native WebView (Windows WebView2 / macOS WKWebView) without duplicating or rewriting the React.js frontend or Node.js backend.
-- **Offline / Recovery Fallback**: Embedded local UI ([ui/index.html](ui/index.html)) displayed when `desktop.officemeetings.net` is unreachable on startup, with one-click connectivity retry and log folder diagnostics.
+- **Hosted Web Application**: Loads `https://desktop.vitelglobal.com` directly inside the OS native WebView (Windows WebView2 / macOS WKWebView) without duplicating or rewriting the React.js frontend or Node.js backend.
+- **Offline / Recovery Fallback**: Embedded local UI ([ui/index.html](ui/index.html)) displayed when `desktop.vitelglobal.com` is unreachable on startup, with one-click connectivity retry and log folder diagnostics.
 - **Native Desktop Integration**:
   - System tray with show/hide, mute shortcut trigger, update check, and clean exit
   - Close-to-tray behavior (keeps SIP registration, incoming calls, WebRTC, and chat WebSockets alive)
@@ -21,7 +21,7 @@ Native Windows and macOS desktop wrapper for **VitelGlobal** (`https://desktop.o
 
 | Area | Risk | Mitigation in This Project |
 |---|---|---|
-| **Remote WebView Permissions** | Hosted origins must not gain unrestricted native access, and third-party SSO redirects must not receive Tauri IPC. | [capabilities/remote.json](src-tauri/capabilities/remote.json) scopes native permissions strictly to `https://desktop.officemeetings.net/*` and `https://*.officemeetings.net/*`. Rust commands also verify caller origin via `ensure_trusted_origin`. |
+| **Remote WebView Permissions** | Hosted origins must not gain unrestricted native access, and third-party SSO redirects must not receive Tauri IPC. | [capabilities/remote.json](src-tauri/capabilities/remote.json) scopes native permissions strictly to `https://desktop.vitelglobal.com/*` and `https://*.officemeetings.net/*`. Rust commands also verify caller origin via `ensure_trusted_origin`. |
 | **SIP / WSS / WebRTC** | WebView2 & WKWebView require HTTPS/WSS, valid media permissions, and background survival when minimized/closed. | Close-to-tray hides the window instead of terminating; [Info.plist](src-tauri/macos/Info.plist) declares Mic, Camera, and Screen Recording descriptions; CSP allows `wss://*.officemeetings.net` and `mediastream:`. |
 | **macOS Screen Sharing & TCC** | `getDisplayMedia` on macOS WKWebView requires macOS 12+ and Screen Recording TCC approval; App Sandbox restricts some capture APIs. | Separate entitlements for Direct Distribution ([Entitlements.plist](src-tauri/macos/Entitlements.plist)) vs. Mac App Store ([Entitlements.appstore.plist](src-tauri/macos/Entitlements.appstore.plist)). |
 | **Mac App Store vs. Direct Updates** | Apple rejects apps containing self-update binaries/frameworks. | `direct-distribution` Cargo feature enables `tauri-plugin-updater`; `appstore` feature + [tauri.appstore.conf.json](src-tauri/tauri.appstore.conf.json) omits it completely. |
