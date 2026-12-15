@@ -97,6 +97,28 @@ pub fn clear_active_call_notification<R: Runtime>(
 }
 
 #[tauri::command]
+pub fn set_active_call_reminder<R: Runtime>(
+    webview: Webview<R>,
+    app: AppHandle<R>,
+    mut reminder: Option<notifications::ActiveCallReminder>,
+) -> Result<(), String> {
+    ensure_trusted_origin(&webview)?;
+    if let Some(call) = reminder.as_mut() {
+        if notifications::active_call_tag(&call.tag).is_none() {
+            return Err("Invalid active call notification tag".into());
+        }
+        (call.title, call.body) = validate_notification(&call.title, &call.body)?;
+    }
+    let app_for_ui = app.clone();
+    app.run_on_main_thread(move || {
+        notifications::set_active_call_reminder(&app_for_ui, reminder);
+        if crate::services::tray::is_hidden_to_tray(&app_for_ui) {
+            notifications::show_tray_active_call(&app_for_ui);
+        }
+    }).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn take_notification_click<R: Runtime>(
     webview: Webview<R>,
     pending: tauri::State<'_, NotificationClicks>,

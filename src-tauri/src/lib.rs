@@ -25,6 +25,7 @@ pub fn run() {
     #[allow(unused_mut)]
     let mut builder = tauri::Builder::default()
         .manage(services::notifications::NotificationClicks::default())
+        .manage(services::notifications::ActiveCallReminderState::default())
         .manage(services::tray::TrayHidden::default())
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -79,6 +80,7 @@ pub fn run() {
             commands::desktop::get_app_version,
             commands::desktop::send_native_notification,
             commands::desktop::clear_active_call_notification,
+            commands::desktop::set_active_call_reminder,
             commands::desktop::take_notification_click,
             commands::desktop::open_external_url,
             commands::desktop::set_autostart,
@@ -101,7 +103,7 @@ pub fn run() {
         .setup(|app| {
             let app_handle = app.handle().clone();
 
-            services::notifications::ensure_windows_aumid();
+            services::notifications::ensure_windows_aumid(&app_handle);
             services::notifications::setup_macos_notifications(&app_handle);
             if let Err(err) = services::menu::setup_app_menu(&app_handle) {
                 log::error!("Failed to initialize application menu bar: {err}");
@@ -293,6 +295,9 @@ pub fn run() {
 
                   window.vitelDesktop = {
                     isHiddenToTray: function() { return trayHidden; },
+                    setActiveCallReminder: function(reminder) {
+                      return tauriInvoke("set_active_call_reminder", { reminder: reminder });
+                    },
                     getInfo: function() {
                       return tauriInvoke("get_app_version", {}).then(function(ver) {
                         return { version: ver || "1.0.0", platform: navigator.platform || "", isDesktop: true, shell: "tauri" };
@@ -803,6 +808,7 @@ pub fn run() {
             if matches!(event, RunEvent::Exit) {
                 services::notifications::clear_incoming_call_notification();
                 services::notifications::clear_background_reminder();
+                services::notifications::clear_tray_active_call(app_handle);
             }
             #[cfg(target_os = "macos")]
             if let RunEvent::Reopen {

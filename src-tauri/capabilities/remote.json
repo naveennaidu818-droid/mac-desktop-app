@@ -29,6 +29,7 @@
     "allow-get-app-version",
     "allow-send-native-notification",
     "allow-clear-active-call-notification",
+    "allow-set-active-call-reminder",
     "allow-take-notification-click",
     "allow-open-external-url",
     "allow-set-autostart",

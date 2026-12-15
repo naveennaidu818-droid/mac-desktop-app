@@ -51,6 +51,18 @@ test("the desktop bridge publishes tray changes once and remembers the current s
   assert.deepEqual(events, ["vitelglobal:desktop-tray-changed", "vitelglobal:desktop-tray-changed"]);
 });
 
+test("the hosted softphone can cache and clear native call details before closing", async () => {
+  const requests = [];
+  const { window } = startBridge("Windows", async (command, args) => {
+    assert.equal(command, "set_active_call_reminder");
+    requests.push(args.reminder);
+  });
+  const reminder = { title: "Call in progress", body: "Caller", tag: "vitelglobal-active-call-37cae08a-c14c-4704-949f-ec4ce49dfe28" };
+  await window.vitelDesktop.setActiveCallReminder(reminder);
+  await window.vitelDesktop.setActiveCallReminder(null);
+  assert.deepEqual(requests, [reminder, null]);
+});
+
 test("incoming call delivery reports a failed native alert to the caller", async () => {
   const { window } = startBridge("Windows", async (command) => {
     if (command === "show_incoming_call_popup") throw new Error("Popup unavailable");

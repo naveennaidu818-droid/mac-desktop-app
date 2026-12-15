@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc}, time::Duration};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -7,6 +7,10 @@ use tauri::{
 
 #[derive(Default)]
 pub struct TrayHidden(AtomicBool);
+
+pub fn is_hidden_to_tray<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.state::<TrayHidden>().0.load(Ordering::Relaxed)
+}
 
 pub fn sync_tray_hidden<R: Runtime>(window: &WebviewWindow<R>) {
     let hidden = window.state::<TrayHidden>().0.load(Ordering::Relaxed);
@@ -20,22 +24,50 @@ fn set_tray_hidden<R: Runtime>(window: &WebviewWindow<R>, hidden: bool) {
 
 pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
     let main = window.clone();
+    let focus_generation = Arc::new(AtomicU64::new(0));
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            if !main.state::<TrayHidden>().0.load(Ordering::Relaxed) && main.hide().is_ok() {
-                if let Err(error) = super::notifications::show_background_reminder(main.app_handle()) {
-                    log::debug!("Background reminder could not be displayed: {error}");
-                }
+            focus_generation.fetch_add(1, Ordering::Relaxed);
+            if !is_hidden_to_tray(main.app_handle()) && main.hide().is_ok() {
+                super::notifications::clear_background_reminder();
                 set_tray_hidden(&main, true);
+                if !super::notifications::show_tray_active_call(main.app_handle()) {
+                    show_background_reminder(&main);
+                }
             }
         }
         WindowEvent::Focused(true) if main.is_visible().unwrap_or(false) => {
+            focus_generation.fetch_add(1, Ordering::Relaxed);
             set_tray_hidden(&main, false);
             super::notifications::clear_background_reminder();
+            super::notifications::clear_tray_active_call(main.app_handle());
+        }
+        WindowEvent::Focused(false) => {
+            let generation = focus_generation.fetch_add(1, Ordering::Relaxed) + 1;
+            let current = Arc::clone(&focus_generation);
+            let main = main.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(350)).await;
+                let app = main.app_handle().clone();
+                let _ = app.run_on_main_thread(move || {
+                    if current.load(Ordering::Relaxed) == generation
+                        && !is_hidden_to_tray(main.app_handle())
+                        && !main.is_focused().unwrap_or(true)
+                    {
+                        show_background_reminder(&main);
+                    }
+                });
+            });
         }
         _ => {}
     });
+}
+
+fn show_background_reminder<R: Runtime>(window: &WebviewWindow<R>) {
+    if let Err(error) = super::notifications::show_background_reminder(window.app_handle()) {
+        log::debug!("Background reminder could not be displayed: {error}");
+    }
 }
 
 /// Restores, unminimizes, and focuses the main application window.
@@ -44,6 +76,7 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         super::notifications::clear_background_reminder();
         if window.show().is_ok() {
             set_tray_hidden(&window, false);
+            super::notifications::clear_tray_active_call(app);
         }
         let _ = window.unminimize();
         let _ = window.set_focus();

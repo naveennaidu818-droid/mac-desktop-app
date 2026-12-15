@@ -6,6 +6,66 @@ use url::Url;
 #[derive(Default)]
 pub struct NotificationClicks(pub Mutex<VecDeque<Value>>);
 
+#[derive(serde::Deserialize)]
+pub struct ActiveCallReminder {
+    pub title: String,
+    pub body: String,
+    pub tag: String,
+    #[serde(skip)]
+    presented: bool,
+}
+
+#[derive(Default)]
+pub struct ActiveCallReminderState(Mutex<Option<ActiveCallReminder>>);
+
+pub fn set_active_call_reminder<R: Runtime>(app: &AppHandle<R>, mut next: Option<ActiveCallReminder>) {
+    let state = app.state::<ActiveCallReminderState>();
+    let Ok(mut pending) = state.0.lock() else { return };
+    if let Some(previous) = pending.as_ref() {
+        if let Some(same_call) = next.as_mut().filter(|call| call.tag == previous.tag) {
+            same_call.presented = previous.presented;
+        } else if previous.presented {
+            clear_active_call_tag(&previous.tag);
+        }
+    }
+    *pending = next;
+}
+
+pub fn show_tray_active_call<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let state = app.state::<ActiveCallReminderState>();
+    let Ok(mut pending) = state.0.lock() else { return false };
+    let Some(call) = pending.as_mut() else { return false };
+    if call.presented {
+        return true;
+    }
+    let payload = json!({ "type": "active-call", "screen": "/calls", "data": { "notificationTag": call.tag } });
+    #[cfg(target_os = "windows")]
+    { call.presented = send_windows_notification(&call.title, &call.body, &payload).unwrap_or(false); }
+    #[cfg(target_os = "macos")]
+    { call.presented = send_macos_notification(&call.title, &call.body, Some(&payload.to_string())).is_ok(); }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let _ = payload;
+    if call.presented { clear_background_reminder(); }
+    call.presented
+}
+
+pub fn clear_tray_active_call<R: Runtime>(app: &AppHandle<R>) {
+    let state = app.state::<ActiveCallReminderState>();
+    if let Ok(mut pending) = state.0.lock() {
+        if let Some(call) = pending.as_mut().filter(|call| call.presented) {
+            clear_active_call_tag(&call.tag);
+            call.presented = false;
+        }
+    };
+}
+
+fn clear_active_call_tag(_tag: &str) {
+    #[cfg(target_os = "windows")]
+    let _ = clear_windows_active_call_notification(_tag);
+    #[cfg(target_os = "macos")]
+    clear_macos_active_call_notification(_tag);
+}
+
 pub const ACTIVE_CALL_NOTIFICATION_URL: &str = "vitelglobal://notification/active-call";
 pub const BACKGROUND_REMINDER_URL: &str = "vitelglobal://notification/background";
 pub const INCOMING_CALL_NOTIFICATION_URL: &str = "vitelglobal://notification/incoming-call";
@@ -140,9 +200,10 @@ fn sms_click_from_query(url: &Url) -> Option<Value> {
 
 #[cfg(target_os = "windows")]
 const WINDOWS_AUMID: &str = "com.vitelglobal.desktop";
+#[cfg(target_os = "windows")]
+static WINDOWS_TOAST_ICON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-fn active_call_tag(tag: &str) -> Option<&str> {
+pub(crate) fn active_call_tag(tag: &str) -> Option<&str> {
     tag.strip_prefix("vitelglobal-active-call-").filter(|id| {
         id.len() == 36 && id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
     })
@@ -189,9 +250,12 @@ pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Re
     } else {
         ("", String::new())
     };
+    let icon = WINDOWS_TOAST_ICON.get().map(|url| {
+        format!(r#"<image placement="appLogoOverride" src="{}" alt="VitelGlobal"/>"#, xml_escape(url))
+    }).unwrap_or_default();
     let xml = format!(
-        r#"<toast activationType="protocol" launch="{}"{}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{}{}</toast>"#,
-        xml_escape(&url), scenario, xml_escape(title), xml_escape(body), actions, audio
+        r#"<toast activationType="protocol" launch="{}"{}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text>{}</binding></visual>{}{}</toast>"#,
+        xml_escape(&url), scenario, xml_escape(title), xml_escape(body), icon, actions, audio
     );
     let result = (|| -> windows::core::Result<bool> {
         let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(WINDOWS_AUMID))?;
@@ -266,15 +330,27 @@ mod tests {
 /// Registers the application's AppUserModelID (`com.vitelglobal.desktop`) in HKCU
 /// so Windows 10/11 Toast Notifications work reliably for both portable and installed EXEs.
 #[cfg(target_os = "windows")]
-pub fn ensure_windows_aumid() {
+pub fn ensure_windows_aumid<R: Runtime>(app: &AppHandle<R>) {
+    let icon_path = app.path().app_local_data_dir().ok().and_then(|folder| {
+        std::fs::create_dir_all(&folder).ok()?;
+        let path = folder.join("notification-icon.png");
+        let bytes = include_bytes!("../../icons/64x64.png");
+        if std::fs::read(&path).ok().as_deref() != Some(bytes.as_slice()) {
+            std::fs::write(&path, bytes).ok()?;
+        }
+        if let Ok(url) = Url::from_file_path(&path) {
+            let _ = WINDOWS_TOAST_ICON.set(url.to_string());
+        }
+        Some(path)
+    });
     let key_path = format!(r"Software\Classes\AppUserModelId\{WINDOWS_AUMID}");
     match windows_registry::CURRENT_USER.create(key_path.as_str()) {
         Ok(key) => {
             if let Err(err) = key.set_string("DisplayName", "VitelGlobal Desktop") {
                 log::warn!("Failed to set AUMID DisplayName: {err}");
             }
-            if let Ok(exe_path) = std::env::current_exe() {
-                let _ = key.set_string("IconUri", exe_path.to_string_lossy().as_ref());
+            if let Some(path) = icon_path.or_else(|| std::env::current_exe().ok()) {
+                let _ = key.set_string("IconUri", path.to_string_lossy().as_ref());
             }
             log::info!("Registered Windows AppUserModelId: com.vitelglobal.desktop");
         }
@@ -285,7 +361,7 @@ pub fn ensure_windows_aumid() {
 }
 
 #[cfg(not(target_os = "windows"))]
-pub fn ensure_windows_aumid() {}
+pub fn ensure_windows_aumid<R: Runtime>(_app: &AppHandle<R>) {}
 
 #[cfg(target_os = "macos")]
 mod macos_un {
