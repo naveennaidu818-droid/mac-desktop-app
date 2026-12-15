@@ -2,11 +2,15 @@ use tauri::{AppHandle, Emitter, Runtime};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use crate::{security::validation::validate_deep_link, services::tray::show_main_window};
-use super::notifications::{open_notification, sms_click_from_url, ACTIVE_CALL_NOTIFICATION_URL, BACKGROUND_REMINDER_URL, INCOMING_CALL_NOTIFICATION_URL};
+use super::notifications::{open_notification, sms_click_from_url, ACTIVE_CALL_NOTIFICATION_URL, BACKGROUND_REMINDER_URL, INCOMING_CALL_ACTION_PREFIX, INCOMING_CALL_NOTIFICATION_URL};
 
 /// Processes incoming `vitelglobal://` URLs and forwards sanitized routes to the WebView.
 pub fn handle_deep_link_urls<R: Runtime>(app: &AppHandle<R>, urls: &[String]) {
     for raw in urls {
+        if let Some(action_path) = raw.strip_prefix(INCOMING_CALL_ACTION_PREFIX) {
+            crate::commands::desktop::activate_incoming_call_notification(app, action_path);
+            continue;
+        }
         if raw == BACKGROUND_REMINDER_URL {
             show_main_window(app);
             continue;

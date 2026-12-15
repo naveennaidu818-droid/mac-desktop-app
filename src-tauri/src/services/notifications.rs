@@ -9,6 +9,7 @@ pub struct NotificationClicks(pub Mutex<VecDeque<Value>>);
 pub const ACTIVE_CALL_NOTIFICATION_URL: &str = "vitelglobal://notification/active-call";
 pub const BACKGROUND_REMINDER_URL: &str = "vitelglobal://notification/background";
 pub const INCOMING_CALL_NOTIFICATION_URL: &str = "vitelglobal://notification/incoming-call";
+pub const INCOMING_CALL_ACTION_PREFIX: &str = "vitelglobal://notification/incoming-call/";
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 const BACKGROUND_REMINDER_TAG: &str = "vg-background";
@@ -18,18 +19,20 @@ const INCOMING_CALL_TAG: &str = "vg-incoming-call";
 pub fn show_incoming_call_notification(
     _title: &str,
     _body: &str,
+    _action_token: uuid::Uuid,
     _on_error: impl Fn() + 'static,
 ) -> Result<(), String> {
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let payload = json!({ "type": "incoming-call", "screen": "/calls" });
     #[cfg(target_os = "windows")]
-    return match send_windows_notification(_title, _body, &payload) {
-        Ok(true) => Ok(()),
-        Ok(false) => Err("Windows notifications are disabled for VitelGlobal".into()),
-        Err(error) => Err(error),
-    };
+    {
+        let payload = json!({ "type": "incoming-call", "actionToken": _action_token.to_string() });
+        return match send_windows_notification(_title, _body, &payload) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("Windows notifications are disabled for VitelGlobal".into()),
+            Err(error) => Err(error),
+        };
+    }
     #[cfg(target_os = "macos")]
-    return macos_un::send_with_error_handler(_title, _body, Some(&payload.to_string()), _on_error);
+    return macos_un::send_with_error_handler(_title, _body, Some(r#"{"type":"incoming-call","screen":"/calls"}"#), _on_error);
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     Err("Incoming call system notifications are unavailable on this platform".into())
 }
@@ -176,9 +179,10 @@ pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Re
     }
     let audio = if identity.is_some() { r#"<audio silent="true"/>"# } else { "" };
     let (scenario, actions) = if incoming_call {
-        (r#" scenario="incomingCall""#, format!(
-            r#"<actions><action content="Open VitelGlobal" arguments="{}" activationType="protocol"/><action content="Dismiss" arguments="dismiss" activationType="system"/></actions>"#,
-            xml_escape(&url)
+        let token = payload["actionToken"].as_str().and_then(|raw| uuid::Uuid::parse_str(raw).ok())
+            .ok_or_else(|| "Missing incoming call action token".to_string())?;
+        (r#" scenario="incomingCall" useButtonStyle="true""#, format!(
+            r#"<actions><action content="Answer" arguments="{INCOMING_CALL_ACTION_PREFIX}answer/{token}" activationType="protocol" hint-buttonStyle="Success"/><action content="Decline" arguments="{INCOMING_CALL_ACTION_PREFIX}decline/{token}" activationType="protocol" hint-buttonStyle="Critical"/></actions>"#,
         ))
     } else if active_call {
         (r#" scenario="reminder""#, r#"<actions><action content="Close" arguments="dismiss" activationType="system"/></actions>"#.into())

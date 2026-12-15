@@ -35,12 +35,13 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            show_main_window(app);
             let deep_links: Vec<String> = args
                 .into_iter()
                 .filter(|arg| arg.starts_with("vitelglobal://"))
                 .collect();
-            if !deep_links.is_empty() {
+            if deep_links.is_empty() {
+                show_main_window(app);
+            } else {
                 handle_deep_link_urls(app, &deep_links);
             }
         }))

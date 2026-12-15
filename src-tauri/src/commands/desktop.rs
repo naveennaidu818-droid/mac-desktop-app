@@ -301,17 +301,22 @@ pub fn prewarm_incoming_call_window<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-static PENDING_INCOMING_CALL_PAYLOAD: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+struct PendingIncomingCall {
+    payload: serde_json::Value,
+    action_token: uuid::Uuid,
+}
+
+static PENDING_INCOMING_CALL: Mutex<Option<PendingIncomingCall>> = Mutex::new(None);
 
 #[tauri::command]
 pub fn get_incoming_call_payload<R: Runtime>(
     webview: Webview<R>,
 ) -> Result<Option<serde_json::Value>, String> {
     ensure_trusted_origin(&webview)?;
-    let guard = PENDING_INCOMING_CALL_PAYLOAD
+    let guard = PENDING_INCOMING_CALL
         .lock()
         .map_err(|_| "Failed to lock incoming call payload".to_string())?;
-    Ok(guard.clone())
+    Ok(guard.as_ref().map(|call| call.payload.clone()))
 }
 
 #[tauri::command]
@@ -331,18 +336,25 @@ pub fn show_incoming_call_popup<R: Runtime>(
         "body": clean_body,
         "data": data_val
     });
-    {
-        let mut pending = PENDING_INCOMING_CALL_PAYLOAD.lock()
+    let action_token = {
+        let mut pending = PENDING_INCOMING_CALL.lock()
             .map_err(|_| "Failed to lock incoming call payload".to_string())?;
-        if pending.as_ref() == Some(&init_payload) {
+        if pending.as_ref().is_some_and(|call| call.payload == init_payload) {
             return Ok(());
         }
-        *pending = Some(init_payload.clone());
-    }
+        let action_token = uuid::Uuid::new_v4();
+        *pending = Some(PendingIncomingCall { payload: init_payload.clone(), action_token });
+        action_token
+    };
 
     let app_for_ui = app.clone();
     app.run_on_main_thread(move || {
-        if !incoming_call_is_pending(&init_payload) {
+        if !incoming_call_is_pending(action_token) {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        if init_payload["data"]["callId"].as_str().map_or(true, str::is_empty) {
+            show_incoming_call_fallback(&app_for_ui, &init_payload, action_token);
             return;
         }
         let fallback_app = app_for_ui.clone();
@@ -350,11 +362,11 @@ pub fn show_incoming_call_popup<R: Runtime>(
         let fallback = move || {
             let ui_app = fallback_app.clone();
             let payload = fallback_payload.clone();
-            let _ = fallback_app.run_on_main_thread(move || show_incoming_call_fallback(&ui_app, &payload));
+            let _ = fallback_app.run_on_main_thread(move || show_incoming_call_fallback(&ui_app, &payload, action_token));
         };
-        if let Err(error) = notifications::show_incoming_call_notification(&clean_title, &clean_body, fallback) {
+        if let Err(error) = notifications::show_incoming_call_notification(&clean_title, &clean_body, action_token, fallback) {
             log::warn!("Could not post the incoming call system notification: {error}");
-            show_incoming_call_fallback(&app_for_ui, &init_payload);
+            show_incoming_call_fallback(&app_for_ui, &init_payload, action_token);
         }
     })
     .map_err(|e| format!("Failed to schedule incoming call notification: {e}"))?;
@@ -362,12 +374,12 @@ pub fn show_incoming_call_popup<R: Runtime>(
     Ok(())
 }
 
-fn incoming_call_is_pending(payload: &serde_json::Value) -> bool {
-    PENDING_INCOMING_CALL_PAYLOAD.lock().is_ok_and(|pending| pending.as_ref() == Some(payload))
+fn incoming_call_is_pending(token: uuid::Uuid) -> bool {
+    PENDING_INCOMING_CALL.lock().is_ok_and(|pending| pending.as_ref().is_some_and(|call| call.action_token == token))
 }
 
-fn show_incoming_call_fallback<R: Runtime>(app: &AppHandle<R>, payload: &serde_json::Value) {
-    if !incoming_call_is_pending(payload) {
+fn show_incoming_call_fallback<R: Runtime>(app: &AppHandle<R>, payload: &serde_json::Value, token: uuid::Uuid) {
+    if !incoming_call_is_pending(token) {
         return;
     }
     prewarm_incoming_call_window(app);
@@ -388,7 +400,7 @@ pub fn hide_incoming_call_popup<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<(), String> {
     ensure_trusted_origin(&webview)?;
-    if let Ok(mut guard) = PENDING_INCOMING_CALL_PAYLOAD.lock() {
+    if let Ok(mut guard) = PENDING_INCOMING_CALL.lock() {
         *guard = None;
     }
     let app_for_ui = app.clone();
@@ -412,19 +424,53 @@ pub fn respond_incoming_call<R: Runtime>(
     data_json: String,
 ) -> Result<(), String> {
     ensure_trusted_origin(&webview)?;
-    log::info!("Incoming call popup action: {action}");
-    if let Ok(mut guard) = PENDING_INCOMING_CALL_PAYLOAD.lock() {
+    if let Ok(mut guard) = PENDING_INCOMING_CALL.lock() {
         *guard = None;
     }
+    let data = serde_json::from_str(&data_json).unwrap_or_else(|_| serde_json::json!({}));
+    dispatch_incoming_call_action(&app, &action, data);
+    Ok(())
+}
 
+fn take_incoming_call_action<'a>(
+    pending: &mut Option<PendingIncomingCall>,
+    action_path: &'a str,
+) -> Option<(&'a str, serde_json::Value)> {
+    let (action, raw_token) = action_path.split_once('/')?;
+    if !matches!(action, "answer" | "decline") {
+        return None;
+    }
+    let token = uuid::Uuid::parse_str(raw_token).ok()?;
+    let call = pending.as_ref()?;
+    if call.action_token != token {
+        return None;
+    }
+    let mut data = call.payload["data"].as_object()?.clone();
+    if data.get("callId").and_then(serde_json::Value::as_str)?.is_empty() {
+        return None;
+    }
+    data.insert("matchRingingCall".into(), serde_json::Value::Bool(true));
+    pending.take();
+    Some((action, serde_json::Value::Object(data)))
+}
+
+pub(crate) fn activate_incoming_call_notification<R: Runtime>(app: &AppHandle<R>, action_path: &str) {
+    let activation = PENDING_INCOMING_CALL.lock().ok()
+        .and_then(|mut pending| take_incoming_call_action(&mut pending, action_path));
+    if let Some((action, data)) = activation {
+        dispatch_incoming_call_action(app, action, data);
+    }
+}
+
+fn dispatch_incoming_call_action<R: Runtime>(app: &AppHandle<R>, action: &str, mut data_val: serde_json::Value) {
     let app_for_ui = app.clone();
-    let action_clone = action.clone();
+    let should_focus = action == "answer";
     let _ = app.run_on_main_thread(move || {
         notifications::clear_incoming_call_notification();
         if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
             let _ = win.hide();
         }
-        if action_clone == "answer" {
+        if should_focus {
             crate::services::tray::show_main_window(&app_for_ui);
         }
         if let Some(main_win) = app_for_ui.get_webview_window("main") {
@@ -433,8 +479,6 @@ pub fn respond_incoming_call<R: Runtime>(
     });
 
     if let Some(main_win) = app.get_webview_window("main") {
-        let mut data_val: serde_json::Value =
-            serde_json::from_str(&data_json).unwrap_or(serde_json::Value::Object(Default::default()));
         let is_video = data_val
             .get("isVideo")
             .and_then(|v| v.as_bool().or_else(|| v.as_str().map(|s| s == "true")))
@@ -444,7 +488,7 @@ pub fn respond_incoming_call<R: Runtime>(
         } else if action == "decline" {
             "reject"
         } else {
-            action.as_str()
+            action
         };
         if let Some(obj) = data_val.as_object_mut() {
             obj.insert(
@@ -482,7 +526,27 @@ pub fn respond_incoming_call<R: Runtime>(
             let _ = main_for_eval.eval(&js);
         });
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod incoming_call_tests {
+    use super::*;
+
+    #[test]
+    fn notification_actions_are_bound_to_one_pending_call() {
+        let token = uuid::Uuid::new_v4();
+        let mut pending = Some(PendingIncomingCall {
+            action_token: token,
+            payload: serde_json::json!({ "data": { "callId": "sip-call-186", "isVideo": true } }),
+        });
+        assert!(take_incoming_call_action(&mut pending, &format!("open/{token}")).is_none());
+        assert!(take_incoming_call_action(&mut pending, &format!("decline/{}", uuid::Uuid::new_v4())).is_none());
+        let path = format!("answer/{token}");
+        let (action, data) = take_incoming_call_action(&mut pending, &path).unwrap();
+        assert_eq!(action, "answer");
+        assert_eq!(data, serde_json::json!({ "callId": "sip-call-186", "isVideo": true, "matchRingingCall": true }));
+        assert!(take_incoming_call_action(&mut pending, &path).is_none());
+    }
 }
 
 #[tauri::command]
