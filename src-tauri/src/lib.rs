@@ -442,9 +442,7 @@ pub fn run() {
                     this._notifType = notifPayload.type;
                     if (this._isIncomingCall) {
                       showIncomingPopup(this.title, this.body, opts.data || {}).catch(function(){});
-                      if (!/Mac|Macintosh/i.test(navigator.userAgent || "")) {
-                        return;
-                      }
+                      return;
                     } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                       hideIncomingPopup();
                     }
@@ -536,11 +534,7 @@ pub fn run() {
                       var b = String(opts.body || "");
                       var isCall = isIncomingCallType(opts.type || opts.tag, t, opts.data);
                       if (isCall) {
-                        var popup = showIncomingPopup(t, b, opts.data || {});
-                        if (!/Mac|Macintosh/i.test(navigator.userAgent || "")) {
-                          return popup;
-                        }
-                        popup.catch(function(){});
+                        return showIncomingPopup(t, b, opts.data || {});
                       } else if (isCallEndedType(opts.type || opts.tag, opts.data)) {
                         hideIncomingPopup();
                       }
@@ -753,6 +747,14 @@ pub fn run() {
             });
 
             services::tray::keep_window_running_in_tray(&main_window);
+            let incoming_popup_app = app_handle.clone();
+            main_window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Focused(true)) {
+                    if let Some(popup) = incoming_popup_app.get_webview_window("incoming-call") {
+                        let _ = popup.hide();
+                    }
+                }
+            });
 
             // Non-blocking startup connectivity check: show local recovery UI if offline.
             let offline_handle = app_handle.clone();

@@ -339,6 +339,10 @@ pub fn show_incoming_call_popup<R: Runtime>(
 
     let app_for_ui = app.clone();
     app.run_on_main_thread(move || {
+        let still_ringing = PENDING_INCOMING_CALL_PAYLOAD.lock().is_ok_and(|pending| pending.as_ref() == Some(&init_payload));
+        if !still_ringing || app_for_ui.get_webview_window("main").is_some_and(|window| window.is_focused().unwrap_or(false)) {
+            return;
+        }
         prewarm_incoming_call_window(&app_for_ui);
         if let Some(win) = app_for_ui.get_webview_window("incoming-call") {
             let js = format!(

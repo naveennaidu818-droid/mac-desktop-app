@@ -5,47 +5,68 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, Runtime, WebviewWindow, WindowEvent,
 };
-use tauri_plugin_notification::NotificationExt;
 
-const BACKGROUND_REMINDER_INTERVAL: Duration = Duration::from_secs(40);
+const BACKGROUND_REMINDER_INTERVAL: Duration = Duration::from_secs(60);
+const FOCUS_CHANGE_DELAY: Duration = Duration::from_millis(250);
+
+#[derive(Default)]
+struct BackgroundReminder {
+    has_focused: bool,
+    task: Option<tauri::async_runtime::JoinHandle<()>>,
+}
+
+impl BackgroundReminder {
+    fn stop(&mut self) {
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+
+    fn start<R: Runtime>(&mut self, window: WebviewWindow<R>, first_delay: Duration) {
+        self.stop();
+        self.task = Some(tauri::async_runtime::spawn(async move {
+            if !first_delay.is_zero() {
+                tokio::time::sleep(first_delay).await;
+            }
+            loop {
+                if !matches!(window.is_visible(), Ok(false)) && !matches!(window.is_focused(), Ok(false)) {
+                    break;
+                }
+                if let Err(error) = super::notifications::show_background_reminder(window.app_handle()) {
+                    log::debug!("Background reminder could not be displayed: {error}");
+                }
+                tokio::time::sleep(BACKGROUND_REMINDER_INTERVAL).await;
+            }
+        }));
+    }
+}
 
 pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
     let main = window.clone();
-    let reminder = Mutex::new(None::<tauri::async_runtime::JoinHandle<()>>);
+    let reminder = Mutex::new(BackgroundReminder::default());
     window.on_window_event(move |event| {
-        let mut reminder = match event {
-            WindowEvent::CloseRequested { .. } | WindowEvent::Focused(true) | WindowEvent::Destroyed => {
-                reminder.lock().unwrap_or_else(|error| error.into_inner())
-            }
-            _ => return,
-        };
-        if let Some(previous) = reminder.take() {
-            previous.abort();
-        }
         if let WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();
-            if main.hide().is_err() {
-                return;
+            if main.hide().is_ok() {
+                let mut reminder = reminder.lock().unwrap_or_else(|error| error.into_inner());
+                reminder.start(main.clone(), Duration::ZERO);
             }
-            let window = main.clone();
-            *reminder = Some(tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::time::sleep(BACKGROUND_REMINDER_INTERVAL).await;
-                    if !matches!(window.is_visible(), Ok(false)) {
-                        break;
-                    }
-                    if let Err(error) = window
-                        .app_handle()
-                        .notification()
-                        .builder()
-                        .title("Desktop app running in the background")
-                        .body("Open VitelGlobal from the tray to return to the app.")
-                        .show()
-                    {
-                        log::debug!("Background reminder could not be displayed: {error}");
-                    }
+            return;
+        }
+        match event {
+            WindowEvent::Focused(true) | WindowEvent::Destroyed => {
+                let mut reminder = reminder.lock().unwrap_or_else(|error| error.into_inner());
+                reminder.has_focused = true;
+                reminder.stop();
+                super::notifications::clear_background_reminder();
+            }
+            WindowEvent::Focused(false) => {
+                let mut reminder = reminder.lock().unwrap_or_else(|error| error.into_inner());
+                if reminder.has_focused && reminder.task.is_none() {
+                    reminder.start(main.clone(), FOCUS_CHANGE_DELAY);
                 }
-            }));
+            }
+            _ => {}
         }
     });
 }

@@ -45,6 +45,20 @@ test("incoming call delivery reports a failed native popup to the caller", async
   }), false);
 });
 
+test("a macOS service-worker incoming call shows only the call popup", async () => {
+  const commands = [];
+  const { registration } = startBridge("Macintosh", async (command) => {
+    commands.push(command);
+  });
+
+  await registration.showNotification("Incoming call", {
+    tag: "incoming-call-call-515", data: { type: "incoming-call", callId: "call-515" },
+  });
+
+  assert.equal(commands.filter((command) => command === "show_incoming_call_popup").length, 1);
+  assert.equal(commands.includes("send_native_notification"), false);
+});
+
 test("worker SMS alerts preserve the sender and message in the native path", async () => {
   const { registration } = startBridge("Windows", async (command, args) => {
     assert.equal(command, "send_native_notification");
