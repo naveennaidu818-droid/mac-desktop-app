@@ -53,7 +53,7 @@ const assertions = [
   [webPreferencesSource.includes("nativeNotificationDeduper.shouldDeliver"), "native notification deduplication configured"],
   [preloadSource.includes("vitelglobal:clear-call-toasts") && preloadSource.includes('invoke("app:clear-notifications", "incoming-call")'), "preload forwards terminal call cleanup directly to Electron"],
   [preloadSource.includes('restore: () => invoke("app:focus")'), "preload exposes explicit existing-window restore API"],
-  [webPreferencesSource.includes("backgroundNoticeShown") && webPreferencesSource.includes("Calls and notifications remain active"), "close-to-tray background notice configured once per session"],
+  [webPreferencesSource.includes("BACKGROUND_REMINDER_INTERVAL_MS = 40_000") && webPreferencesSource.includes("startBackgroundReminders(mainWindow)") && webPreferencesSource.includes('mainWindow.on("show", stopBackgroundReminders)'), "close-to-tray reminder repeats every 40 seconds until the window returns"],
   [webPreferencesSource.includes("isLoadingMainFrame()") && webPreferencesSource.includes('once("did-finish-load"'), "notification click waits for renderer readiness"],
   [webPreferencesSource.includes('notification.on("action"'), "native incoming-call action routing configured"],
   [webPreferencesSource.includes('[DesktopNotification]'), "structured native notification logging configured"],

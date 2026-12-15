@@ -1,6 +1,6 @@
 # VitelGlobal Desktop
 
-Enterprise Electron desktop application for the hosted VitelGlobal meetings service at `https://desktop.officemeetings.net/`.
+Enterprise Electron desktop application for the hosted VitelGlobal meetings service at `https://desktop.vitelglobal.com/`.
 
 ## What This App Provides
 
@@ -29,7 +29,7 @@ npm start
 The app loads the production service by default. To point a build at another environment:
 
 ```powershell
-$env:VITELGLOBAL_APP_URL="https://desktop.officemeetings.net/"
+$env:VITELGLOBAL_APP_URL="https://desktop.vitelglobal.com/"
 npm start
 ```
 

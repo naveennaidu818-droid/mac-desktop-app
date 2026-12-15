@@ -125,13 +125,15 @@ const {
   createNotificationDeduper,
   normalizeNotificationPayload,
   notificationActionPayload,
-  resolveNotificationAction
+  resolveNotificationAction,
+  shouldClearNotificationType
 } = require("./notificationPolicy");
 
 const APP_NAME = "Vitelglobal Pro Desktop";
 const WINDOWS_APP_USER_MODEL_ID = "com.vitelglobal.desktop";
 const WINDOWS_TOAST_ACTIVATOR_CLSID = "{D7F34804-48E6-41EB-8EBA-57EEC402B21A}";
-const APP_URL = process.env.VITELGLOBAL_APP_URL || "https://desktop.officemeetings.net/";
+// Previous hosted app URL: https://desktop.officemeetings.net/
+const APP_URL = process.env.VITELGLOBAL_APP_URL || "https://desktop.vitelglobal.com/";
 const HOME_ORIGIN = new URL(APP_URL).origin;
 const TRUSTED_HOST_SUFFIXES = [
   "officemeetings.net",
@@ -147,7 +149,7 @@ let tray;
 let isQuitting = false;
 let pendingDeepLink;
 let pendingNotificationClick = null;
-const activeNativeNotifications = new Set();
+const activeNativeNotifications = new Map();
 const nativeNotificationDeduper = createNotificationDeduper({ windowMs: 2500 });
 let activeDockBounceId = null;
 
@@ -182,7 +184,9 @@ if (process.platform === "win32") {
   app.setToastActivatorCLSID(WINDOWS_TOAST_ACTIVATOR_CLSID);
 }
 
-let backgroundNoticeShown = false;
+const BACKGROUND_REMINDER_INTERVAL_MS = 40_000;
+let backgroundReminderTimer;
+let backgroundReminderNotification;
 
 function registerWindowsNotificationShortcut() {
   if (process.platform !== "win32") {
@@ -450,9 +454,9 @@ function showNativeNotification(payload = {}) {
 
   try {
     const notification = new Notification(notificationOptions);
-    activeNativeNotifications.add(notification);
+    activeNativeNotifications.set(notification, normalized);
 
-    if (process.platform === "darwin" && app.dock) {
+    if (process.platform === "darwin" && app.dock && normalized.type !== "active-call") {
       try {
         stopDockBounce();
         activeDockBounceId = app.dock.bounce(isIncomingCall ? "critical" : "informational");
@@ -621,18 +625,18 @@ function createMainWindow() {
   }
 
   mainWindow.on("close", (event) => {
-    if (!isQuitting && process.env.VITELGLOBAL_CLOSE_TO_TRAY === "true") {
+    if (!isQuitting && tray && process.env.VITELGLOBAL_CLOSE_TO_TRAY !== "false") {
       event.preventDefault();
       mainWindow.hide();
-      if (!backgroundNoticeShown) {
-        backgroundNoticeShown = true;
-        log.info("[Main] Calls and notifications remain active in background.");
-      }
+      startBackgroundReminders(mainWindow);
       return;
     }
     isQuitting = true;
     app.quit();
   });
+
+  mainWindow.on("show", stopBackgroundReminders);
+  mainWindow.on("closed", stopBackgroundReminders);
 
   mainWindow.on("focus", () => {
     stopDockBounce();
@@ -848,6 +852,34 @@ function createMainWindow() {
   return mainWindow.loadURL(APP_URL);
 }
 
+function stopBackgroundReminders() {
+  clearInterval(backgroundReminderTimer);
+  backgroundReminderTimer = undefined;
+  backgroundReminderNotification?.close();
+  backgroundReminderNotification = undefined;
+}
+
+function startBackgroundReminders(window) {
+  stopBackgroundReminders();
+  backgroundReminderTimer = setInterval(() => {
+    if (window.isDestroyed() || window.isVisible() || isQuitting) {
+      stopBackgroundReminders();
+      return;
+    }
+    if (!Notification.isSupported()) return;
+    backgroundReminderNotification?.close();
+    const notification = new Notification({
+      title: "Desktop app running in the background",
+      body: "Open VitelGlobal from the tray to return to the app.",
+      silent: true
+    });
+    backgroundReminderNotification = notification;
+    notification.once("click", () => showMainWindow("background-reminder"));
+    notification.show();
+  }, BACKGROUND_REMINDER_INTERVAL_MS);
+  backgroundReminderTimer.unref();
+}
+
 function createTray() {
   const trayImg = nativeImage.createFromPath(assetPath("icons", "tray.png"));
   tray = new Tray(trayImg.isEmpty() ? nativeImage.createFromPath(iconPath()) : trayImg);
@@ -1001,7 +1033,15 @@ function createMenu() {
         { label: "About Vitelglobal Pro Desktop", click: () => showAboutWindow() },
         { type: "separator" },
         { label: "VitelGlobal Website", click: () => shell.openExternal("https://www.vitelglobal.com/") },
-        { label: "Launch Web App", click: () => shell.openExternal(APP_URL) }
+        { label: "Launch Web App", click: () => shell.openExternal(APP_URL) },
+        ...(process.platform === "win32" ? [{
+          label: "Pin to taskbar",
+          click: () => dialog.showMessageBox(mainWindow, {
+            type: "info",
+            title: "Pin VitelGlobal to the taskbar",
+            message: "Right-click the VitelGlobal icon on the Windows taskbar and select Pin to taskbar."
+          })
+        }] : [])
       ]
     }
   ];
@@ -1088,7 +1128,7 @@ function configureAutoUpdater() {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 
-  const updateFeedUrl = process.env.VITELGLOBAL_UPDATE_URL || "https://desktop.officemeetings.net/updates/";
+  const updateFeedUrl = process.env.VITELGLOBAL_UPDATE_URL || "https://desktop.vitelglobal.com/updates/";
   try {
     autoUpdater.setFeedURL({
       provider: "generic",
@@ -1736,14 +1776,23 @@ function registerIpc() {
     return { ok: true };
   });
   ipcMain.handle("app:notify", (_event, payload) => showNativeNotification(payload));
+  ipcMain.handle("app:clear-active-call-notification", (_event, tag) => {
+    for (const [notification, payload] of activeNativeNotifications) {
+      if (payload.type === "active-call" && payload.entityId === tag) {
+        notification.close();
+        activeNativeNotifications.delete(notification);
+      }
+    }
+  });
   ipcMain.handle("app:clear-notifications", (_event, type) => {
     stopDockBounce();
-    for (const notification of activeNativeNotifications) {
+    for (const [notification, payload] of activeNativeNotifications) {
+      if (!shouldClearNotificationType(payload.type, type)) continue;
       try {
         notification.close();
       } catch (err) { }
+      activeNativeNotifications.delete(notification);
     }
-    activeNativeNotifications.clear();
     return true;
   });
   ipcMain.handle("app:focus", () => showMainWindow());
@@ -2474,6 +2523,7 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  stopBackgroundReminders();
 });
 
 app.on("activate", () => {

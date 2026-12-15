@@ -81,6 +81,10 @@ contextBridge.exposeInMainWorld("vitelDesktop", {
   readClipboard: () => invoke("app:read-clipboard"),
   writeClipboard: (text) => invoke("app:write-clipboard", text),
   notify: (payload) => invoke("app:notify", payload),
+  showActiveCallNotification: ({ title, body, tag }) => invoke("app:notify", {
+    title, body, type: "active-call", silent: true, data: { id: tag },
+  }),
+  clearActiveCallNotification: (tag) => invoke("app:clear-active-call-notification", tag),
   clearNotifications: (type) => invoke("app:clear-notifications", type),
   focus: () => invoke("app:focus"),
   restore: () => invoke("app:focus"),

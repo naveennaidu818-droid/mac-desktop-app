@@ -35,9 +35,9 @@ app.whenReady().then(async () => {
     log(`[IN-PAGE] ${url}`);
   });
 
-  log('Loading https://desktop.officemeetings.net/...');
+  log('Loading https://desktop.vitelglobal.com/...');
   try {
-    await win.loadURL('https://desktop.officemeetings.net/');
+    await win.loadURL('https://desktop.vitelglobal.com/');
     log('Initial loadURL resolved');
     for (let i = 0; i < 15; i++) {
       await new Promise(r => setTimeout(r, 1000));

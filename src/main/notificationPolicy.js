@@ -15,6 +15,7 @@ const TYPE_ALIASES = Object.freeze({
 
 const DEFAULT_SCREENS = Object.freeze({
   "incoming-call": "/calls",
+  "active-call": "/calls",
   "missed-call": "/calls",
   sms: "/sms",
   chat: "/chat",
