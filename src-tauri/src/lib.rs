@@ -808,7 +808,7 @@ pub fn run() {
             if matches!(event, RunEvent::Exit) {
                 services::notifications::clear_incoming_call_notification();
                 services::notifications::clear_background_reminder();
-                services::notifications::clear_tray_active_call(app_handle);
+                services::notifications::clear_active_call_reminder(app_handle);
             }
             #[cfg(target_os = "macos")]
             if let RunEvent::Reopen {

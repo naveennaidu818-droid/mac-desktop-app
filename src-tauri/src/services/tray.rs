@@ -32,16 +32,15 @@ pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
             if !is_hidden_to_tray(main.app_handle()) && main.hide().is_ok() {
                 super::notifications::clear_background_reminder();
                 set_tray_hidden(&main, true);
-                if !super::notifications::show_tray_active_call(main.app_handle()) {
-                    show_background_reminder(&main);
-                }
+                super::notifications::show_active_call_reminder(main.app_handle());
+                show_background_reminder(&main);
             }
         }
         WindowEvent::Focused(true) if main.is_visible().unwrap_or(false) => {
             focus_generation.fetch_add(1, Ordering::Relaxed);
             set_tray_hidden(&main, false);
             super::notifications::clear_background_reminder();
-            super::notifications::clear_tray_active_call(main.app_handle());
+            super::notifications::clear_active_call_reminder(main.app_handle());
         }
         WindowEvent::Focused(false) => {
             let generation = focus_generation.fetch_add(1, Ordering::Relaxed) + 1;
@@ -55,7 +54,7 @@ pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
                         && !is_hidden_to_tray(main.app_handle())
                         && !main.is_focused().unwrap_or(true)
                     {
-                        show_background_reminder(&main);
+                        super::notifications::show_active_call_reminder(main.app_handle());
                     }
                 });
             });
@@ -76,7 +75,7 @@ pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
         super::notifications::clear_background_reminder();
         if window.show().is_ok() {
             set_tray_hidden(&window, false);
-            super::notifications::clear_tray_active_call(app);
+            super::notifications::clear_active_call_reminder(app);
         }
         let _ = window.unminimize();
         let _ = window.set_focus();

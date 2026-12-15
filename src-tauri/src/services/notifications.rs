@@ -31,13 +31,10 @@ pub fn set_active_call_reminder<R: Runtime>(app: &AppHandle<R>, mut next: Option
     *pending = next;
 }
 
-pub fn show_tray_active_call<R: Runtime>(app: &AppHandle<R>) -> bool {
+pub fn show_active_call_reminder<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<ActiveCallReminderState>();
-    let Ok(mut pending) = state.0.lock() else { return false };
-    let Some(call) = pending.as_mut() else { return false };
-    if call.presented {
-        return true;
-    }
+    let Ok(mut pending) = state.0.lock() else { return };
+    let Some(call) = pending.as_mut().filter(|call| !call.presented) else { return };
     let payload = json!({ "type": "active-call", "screen": "/calls", "data": { "notificationTag": call.tag } });
     #[cfg(target_os = "windows")]
     { call.presented = send_windows_notification(&call.title, &call.body, &payload).unwrap_or(false); }
@@ -45,11 +42,9 @@ pub fn show_tray_active_call<R: Runtime>(app: &AppHandle<R>) -> bool {
     { call.presented = send_macos_notification(&call.title, &call.body, Some(&payload.to_string())).is_ok(); }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let _ = payload;
-    if call.presented { clear_background_reminder(); }
-    call.presented
 }
 
-pub fn clear_tray_active_call<R: Runtime>(app: &AppHandle<R>) {
+pub fn clear_active_call_reminder<R: Runtime>(app: &AppHandle<R>) {
     let state = app.state::<ActiveCallReminderState>();
     if let Ok(mut pending) = state.0.lock() {
         if let Some(call) = pending.as_mut().filter(|call| call.presented) {

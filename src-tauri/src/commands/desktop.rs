@@ -112,8 +112,10 @@ pub fn set_active_call_reminder<R: Runtime>(
     let app_for_ui = app.clone();
     app.run_on_main_thread(move || {
         notifications::set_active_call_reminder(&app_for_ui, reminder);
-        if crate::services::tray::is_hidden_to_tray(&app_for_ui) {
-            notifications::show_tray_active_call(&app_for_ui);
+        if crate::services::tray::is_hidden_to_tray(&app_for_ui) || app_for_ui.get_webview_window("main")
+            .is_some_and(|window| !window.is_focused().unwrap_or(true))
+        {
+            notifications::show_active_call_reminder(&app_for_ui);
         }
     }).map_err(|error| error.to_string())
 }
