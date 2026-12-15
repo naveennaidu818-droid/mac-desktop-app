@@ -1,3 +1,10 @@
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -6,16 +13,34 @@ use tauri::{
 
 pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
     let main = window.clone();
+    let reminder_generation = Arc::new(AtomicU64::new(0));
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             if main.is_visible().unwrap_or(false) && main.hide().is_ok() {
-                if let Err(error) = super::notifications::show_background_reminder(main.app_handle()) {
-                    log::debug!("Background reminder could not be displayed: {error}");
-                }
+                let generation = reminder_generation.fetch_add(1, Ordering::Relaxed) + 1;
+                let current_generation = Arc::clone(&reminder_generation);
+                let main = main.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    let app = main.app_handle().clone();
+                    let _ = app.run_on_main_thread(move || {
+                        if current_generation.load(Ordering::Relaxed) != generation
+                            || main.is_visible().unwrap_or(true)
+                        {
+                            return;
+                        }
+                        if let Err(error) =
+                            super::notifications::show_background_reminder(main.app_handle())
+                        {
+                            log::debug!("Background reminder could not be displayed: {error}");
+                        }
+                    });
+                });
             }
         }
         WindowEvent::Focused(true) | WindowEvent::Destroyed => {
+            reminder_generation.fetch_add(1, Ordering::Relaxed);
             super::notifications::clear_background_reminder();
         }
         _ => {}

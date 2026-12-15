@@ -1,6 +1,6 @@
 [package]
 name = "vitelglobal-desktop"
-version = "1.0.3"
+version = "1.0.4"
 description = "VitelGlobal Unified Communications Desktop Application"
 authors = ["VitelGlobal"]
 edition = "2021"
