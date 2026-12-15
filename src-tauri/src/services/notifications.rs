@@ -127,7 +127,8 @@ pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Re
         UI::Notifications::{ToastNotification, ToastNotificationManager},
     };
 
-    let (url, identity) = if payload["type"].as_str() == Some("active-call") {
+    let active_call = payload["type"].as_str() == Some("active-call");
+    let (url, identity) = if active_call {
         let tag = payload["data"]["notificationTag"].as_str().and_then(active_call_tag)
             .ok_or_else(|| "Invalid active call notification tag".to_string())?;
         (ACTIVE_CALL_NOTIFICATION_URL.to_string(), Some((&tag[..16], WINDOWS_ACTIVE_CALL_GROUP)))
@@ -142,9 +143,14 @@ pub fn send_windows_notification(title: &str, body: &str, payload: &Value) -> Re
         text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
     }
     let audio = if identity.is_some() { r#"<audio silent="true"/>"# } else { "" };
+    let (scenario, actions) = if active_call {
+        (r#" scenario="reminder""#, r#"<actions><action content="Close" arguments="dismiss" activationType="system"/></actions>"#)
+    } else {
+        ("", "")
+    };
     let xml = format!(
-        r#"<toast activationType="protocol" launch="{}"><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{}</toast>"#,
-        xml_escape(&url), xml_escape(title), xml_escape(body), audio
+        r#"<toast activationType="protocol" launch="{}"{}><visual><binding template="ToastGeneric"><text>{}</text><text>{}</text></binding></visual>{}{}</toast>"#,
+        xml_escape(&url), scenario, xml_escape(title), xml_escape(body), actions, audio
     );
     let result = (|| -> windows::core::Result<()> {
         let document = XmlDocument::new()?;
