@@ -61,6 +61,18 @@ jobs:
           }
           Get-ChildItem $outDir | Select-Object Name, Length
 
+      - name: Verify the installer creates the roaming data folder
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist/windows -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $installer) { throw "The Windows setup file is missing." }
+          $logs = Join-Path $env:APPDATA 'VitelGloballogs'
+          $process = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "VitelGlobal Setup failed with exit code $($process.ExitCode)." }
+          if (-not (Test-Path -LiteralPath $logs -PathType Container)) {
+            throw "VitelGlobal Setup did not create $logs."
+          }
+
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:

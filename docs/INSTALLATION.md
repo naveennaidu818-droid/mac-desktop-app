@@ -12,6 +12,8 @@
 2. Run the installer and follow the prompts.
 3. Launch **VitelGlobal** from the Start Menu or Desktop shortcut.
 
+Open **Run** with **Windows + R** and enter `%APPDATA%\VitelGlobal` to find the app's logs. The EXE installer creates the folder, and the app writes logs there on launch. The browser profile remains in `%LOCALAPPDATA%\com.vitelglobal.desktop`.
+
 ### Upgrading & Uninstalling
 - **Upgrade**: Run the newer EXE/MSI installer or accept the in-app auto-update prompt. Session cookies and window state are preserved in `%LOCALAPPDATA%\com.vitelglobal.desktop`.
 - **Uninstall**: Open **Settings > Apps > Installed apps**, select **VitelGlobal**, and click **Uninstall**.

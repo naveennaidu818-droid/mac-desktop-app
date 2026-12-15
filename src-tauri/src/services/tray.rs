@@ -1,79 +1,31 @@
-use std::{sync::Mutex, time::Duration};
-
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, Runtime, WebviewWindow, WindowEvent,
 };
 
-const BACKGROUND_REMINDER_INTERVAL: Duration = Duration::from_secs(60);
-const FOCUS_CHANGE_DELAY: Duration = Duration::from_millis(250);
-
-#[derive(Default)]
-struct BackgroundReminder {
-    has_focused: bool,
-    task: Option<tauri::async_runtime::JoinHandle<()>>,
-}
-
-impl BackgroundReminder {
-    fn stop(&mut self) {
-        if let Some(task) = self.task.take() {
-            task.abort();
-        }
-    }
-
-    fn start<R: Runtime>(&mut self, window: WebviewWindow<R>, first_delay: Duration) {
-        self.stop();
-        self.task = Some(tauri::async_runtime::spawn(async move {
-            if !first_delay.is_zero() {
-                tokio::time::sleep(first_delay).await;
-            }
-            loop {
-                if !matches!(window.is_visible(), Ok(false)) && !matches!(window.is_focused(), Ok(false)) {
-                    break;
-                }
-                if let Err(error) = super::notifications::show_background_reminder(window.app_handle()) {
-                    log::debug!("Background reminder could not be displayed: {error}");
-                }
-                tokio::time::sleep(BACKGROUND_REMINDER_INTERVAL).await;
-            }
-        }));
-    }
-}
-
 pub fn keep_window_running_in_tray<R: Runtime>(window: &WebviewWindow<R>) {
     let main = window.clone();
-    let reminder = Mutex::new(BackgroundReminder::default());
-    window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
-            if main.hide().is_ok() {
-                let mut reminder = reminder.lock().unwrap_or_else(|error| error.into_inner());
-                reminder.start(main.clone(), Duration::ZERO);
-            }
-            return;
-        }
-        match event {
-            WindowEvent::Focused(true) | WindowEvent::Destroyed => {
-                let mut reminder = reminder.lock().unwrap_or_else(|error| error.into_inner());
-                reminder.has_focused = true;
-                reminder.stop();
-                super::notifications::clear_background_reminder();
-            }
-            WindowEvent::Focused(false) => {
-                let mut reminder = reminder.lock().unwrap_or_else(|error| error.into_inner());
-                if reminder.has_focused && reminder.task.is_none() {
-                    reminder.start(main.clone(), FOCUS_CHANGE_DELAY);
+            if main.is_visible().unwrap_or(false) && main.hide().is_ok() {
+                if let Err(error) = super::notifications::show_background_reminder(main.app_handle()) {
+                    log::debug!("Background reminder could not be displayed: {error}");
                 }
             }
-            _ => {}
         }
+        WindowEvent::Focused(true) | WindowEvent::Destroyed => {
+            super::notifications::clear_background_reminder();
+        }
+        _ => {}
     });
 }
 
 /// Restores, unminimizes, and focuses the main application window.
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
+        super::notifications::clear_background_reminder();
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
